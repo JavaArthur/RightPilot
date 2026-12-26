@@ -5,28 +5,35 @@ public struct MenuContext {
     public var directory: String?
     public var files: [String]
     public var background: Bool
-    public init(target: URL?, selected: [URL], background: Bool, isDirectory: (URL) -> Bool) {
-        self.background = background
-        let selected = selected.filter(\.isFileURL)
-        if background {
+    public init(target: URL?, selected: [URL], background: Bool, isPackage: (URL) -> Bool = { _ in false }, isDirectory: (URL) -> Bool) {
+        let selection = Array(selected.lazy.filter(\.isFileURL).prefix(101))
+        self.background = background || selection.isEmpty
+        if self.background {
             paths = target.map { $0.isFileURL ? [$0.path] : [] } ?? []
-            directory = target.flatMap { $0.isFileURL && isDirectory($0) ? $0.path : nil }
-        } else {
-            paths = selected.isEmpty ? (target.map { $0.isFileURL ? [$0.path] : [] } ?? []) : selected.map(\.path)
-            if selected.count == 1, isDirectory(selected[0]) { directory = selected[0].path }
-            else if let target, target.isFileURL, isDirectory(target) { directory = target.path }
-            else {
-                let parents = Set(paths.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path })
-                directory = parents.count == 1 ? parents.first : nil
-            }
+            directory = target.flatMap { $0.isFileURL && isDirectory($0) && !isPackage($0) ? $0.path : nil }
+            files = []
+            return
         }
-        files = background ? [] : paths.filter { !isDirectory(URL(fileURLWithPath: $0)) }
+        paths = selection.map(\.path)
+        files = selection.filter { !isDirectory($0) }.map(\.path)
+        if selection.count == 1 && files.isEmpty && !isPackage(selection[0]) {
+            directory = paths.first
+        } else if selection.count <= 100 {
+            // Search results can span directories even when Finder has a target URL.
+            let parents = Set(selection.map { $0.deletingLastPathComponent().path })
+            directory = parents.count == 1 ? parents.first : nil
+        } else {
+            directory = nil
+        }
     }
 }
 public enum MenuIcon: String, CaseIterable {
-    case document, folder, path, terminal, favorite, addFavorite, settings, shell, link, name, hide, show, copyTo, image, checksum, tools
+    case clipboard, editor, info, document, folder, path, terminal, favorite, addFavorite, settings, shell, link, name, hide, show, copyTo, image, checksum, tools
     public var symbol: String {
         switch self {
+        case .clipboard: return "doc.on.clipboard.fill"
+        case .editor: return "square.and.pencil"
+        case .info: return "info.circle"
         case .document: return "doc.badge.plus"; case .folder: return "folder.badge.plus"; case .path: return "doc.on.clipboard"
         case .terminal: return "terminal"; case .favorite: return "heart.fill"; case .addFavorite: return "folder.badge.plus"; case .settings: return "gearshape"
         case .shell: return "chevron.left.forwardslash.chevron.right"; case .link: return "link"; case .name: return "textformat.abc"
@@ -44,49 +51,120 @@ public struct MenuEntry {
     public init(_ title: String, action: ActionRequest? = nil, children: [MenuEntry] = [], enabled: Bool = true, icon: MenuIcon = .document) { self.title = title; self.action = action; self.children = children; self.enabled = enabled; self.icon = icon }
 }
 public enum MenuPolicy {
-    public static func entries(context: MenuContext, configuration c: Configuration) -> [MenuEntry] {
-        var entries: [MenuEntry] = []
+    public static func entries(context: MenuContext, configuration c: Configuration, editors: [EditorChoice] = []) -> [MenuEntry] {
+        var groups = [MenuSection: MenuEntry]()
         let directory = context.directory.map { [$0] } ?? []
-        let validSelection = !context.paths.isEmpty && context.paths.count <= 100
+        let paths = context.paths
+        let withinLimit = paths.count <= 100
+        // Preflight the largest selection request once, including JSON escaping.
+        // Otherwise a deep folder selection can silently fail at URL dispatch.
+        let tooLong = withinLimit && !paths.isEmpty && !ActionRequest.selectionFits(paths)
+        let validSelection = !paths.isEmpty && withinLimit && !tooLong
+        let onlyFiles = !context.background && paths.count == context.files.count
         if c.enabled.contains(.newFile) {
-            let children = Template.allCases.filter { c.templates.contains($0) }.map { MenuEntry($0.title + " (." + $0.suffix + ")", action: ActionRequest(action: .createFile, paths: directory, template: $0)) }
-            if !children.isEmpty { entries.append(MenuEntry("新建文件", children: children, enabled: !directory.isEmpty)) }
+            let children = templates(in: directory, configuration: c)
+            if !children.isEmpty { groups[.newFile] = MenuEntry("新建文件", children: children, enabled: !directory.isEmpty) }
         }
-        if c.enabled.contains(.newFolder) { entries.append(MenuEntry("新建文件夹…", action: ActionRequest(action: .createFolder, paths: directory), enabled: !directory.isEmpty, icon: .folder)) }
-        if c.enabled.contains(.copyPath) { entries.append(MenuEntry("复制路径", action: ActionRequest(action: .copyPath, paths: context.paths), enabled: validSelection, icon: .path)) }
+        if c.enabled.contains(.newFolder) {
+            groups[.newFolder] = MenuEntry("新建文件夹…", action: ActionRequest(action: .createFolder, paths: directory), enabled: !directory.isEmpty, icon: .folder)
+        }
+        if c.enabled.contains(.fromClipboard) {
+            groups[.clipboard] = MenuEntry("剪贴板存为文件", children: [
+                MenuEntry("文本存为 TXT…", action: ActionRequest(action: .pasteText, paths: directory)),
+                MenuEntry("图片存为 PNG…", action: ActionRequest(action: .pasteImage, paths: directory), icon: .image)
+            ], enabled: !directory.isEmpty, icon: .clipboard)
+        }
+        if c.enabled.contains(.copyPath) {
+            groups[.copyPath] = MenuEntry("复制路径", action: ActionRequest(action: .copyPath, paths: paths), enabled: validSelection, icon: .path)
+        }
+        let formats: [(Feature, Action, MenuIcon)] = [
+            (.copyName, .copyName, .name), (.copyStem, .copyStem, .name), (.copyExtension, .copyExtension, .name),
+            (.copyParent, .copyParent, .folder), (.shellPath, .copyShellPath, .shell),
+            (.fileURL, .copyFileURL, .link), (.markdownLink, .markdownLink, .link)
+        ]
         var copies: [MenuEntry] = []
-        for (feature, action, icon) in [(Feature.shellPath, Action.copyShellPath, MenuIcon.shell), (.fileURL, .copyFileURL, .link), (.copyName, .copyName, .name)] where c.enabled.contains(feature) {
-            copies.append(MenuEntry(feature.title, action: ActionRequest(action: action, paths: context.paths), enabled: validSelection, icon: icon))
+        for (feature, action, icon) in formats where c.enabled.contains(feature) {
+            if feature == .copyExtension && (!onlyFiles || paths.contains(where: { ($0 as NSString).pathExtension.isEmpty })) { continue }
+            if feature == .copyStem && context.files.isEmpty { continue }
+            copies.append(MenuEntry(feature.title, action: ActionRequest(action: action, paths: paths), enabled: validSelection, icon: icon))
         }
-        if !copies.isEmpty { entries.append(MenuEntry("更多复制", children: copies, enabled: validSelection, icon: .copyTo)) }
-        if c.enabled.contains(.terminal) { entries.append(MenuEntry("在 \(c.terminal.title) 打开", action: ActionRequest(action: .terminal, paths: directory), enabled: !directory.isEmpty, icon: .terminal)) }
+        if !copies.isEmpty { groups[.moreCopies] = MenuEntry("更多复制", children: copies, enabled: validSelection, icon: .copyTo) }
+        if c.enabled.contains(.terminal) {
+            groups[.terminal] = MenuEntry("在 \(c.terminal.title) 打开", action: ActionRequest(action: .terminal, paths: directory), enabled: !directory.isEmpty, icon: .terminal)
+        }
+        if c.enabled.contains(.editor) {
+            let children = editors.filter { $0 != .textEdit || onlyFiles }.map {
+                MenuEntry($0.title, action: ActionRequest(action: .editor, paths: paths, editor: $0), icon: .editor)
+            }
+            if !children.isEmpty { groups[.editor] = MenuEntry("用编辑器打开", children: children, enabled: validSelection, icon: .editor) }
+        }
         if c.enabled.contains(.favorites) {
             var children = c.favorites.map { MenuEntry($0.name, action: ActionRequest(action: .favorite, favoriteID: $0.id), icon: .favorite) }
             children.append(MenuEntry("将此目录加入常用…", action: ActionRequest(action: .addFavorite, paths: directory), enabled: !directory.isEmpty, icon: .addFavorite))
-            entries.append(MenuEntry("常用目录", children: children, icon: .favorite))
+            groups[.favorites] = MenuEntry("常用目录", children: children, icon: .favorite)
         }
         var tools: [MenuEntry] = []
-        if c.enabled.contains(.copyTo) { tools.append(MenuEntry("复制到目录…", action: ActionRequest(action: .copyTo, paths: context.paths), enabled: validSelection && !context.background, icon: .copyTo)) }
+        if !context.background {
+            if c.enabled.contains(.copyTo) {
+                tools.append(MenuEntry("复制到目录…", action: ActionRequest(action: .copyTo, paths: paths), enabled: validSelection, icon: .copyTo))
+                if c.enabled.contains(.favorites), !c.favorites.isEmpty {
+                    let destinations = c.favorites.map { MenuEntry($0.name + "…", action: ActionRequest(action: .copyFavorite, paths: paths, favoriteID: $0.id), icon: .favorite) }
+                    tools.append(MenuEntry("复制到常用目录", children: destinations, enabled: validSelection, icon: .favorite))
+                }
+            }
+            if c.enabled.contains(.duplicate) {
+                tools.append(MenuEntry("在原处创建副本…", action: ActionRequest(action: .duplicate, paths: paths), enabled: validSelection, icon: .copyTo))
+            }
+            if c.enabled.contains(.fileInfo) {
+                tools.append(MenuEntry("查看文件信息", action: ActionRequest(action: .fileInfo, paths: paths), enabled: validSelection, icon: .info))
+            }
+            if c.enabled.contains(.checksum), onlyFiles {
+                tools.append(MenuEntry("复制 SHA-256", action: ActionRequest(action: .sha256, paths: paths), enabled: validSelection, icon: .checksum))
+            }
+        }
         if c.enabled.contains(.visibility) {
             if !context.background {
-                tools.append(MenuEntry("隐藏所选项目…", action: ActionRequest(action: .hideItems, paths: context.paths), enabled: validSelection, icon: .hide))
-                tools.append(MenuEntry("取消隐藏所选项目…", action: ActionRequest(action: .showItems, paths: context.paths), enabled: validSelection, icon: .show))
+                tools.append(MenuEntry("隐藏所选项目…", action: ActionRequest(action: .hideItems, paths: paths), enabled: validSelection, icon: .hide))
+                tools.append(MenuEntry("取消隐藏所选项目…", action: ActionRequest(action: .showItems, paths: paths), enabled: validSelection, icon: .show))
             }
-            tools.append(MenuEntry("隐藏当前目录中的项目…", action: ActionRequest(action: .hideContents, paths: directory), enabled: !directory.isEmpty, icon: .hide))
-            tools.append(MenuEntry("取消隐藏当前目录中的项目…", action: ActionRequest(action: .showContents, paths: directory), enabled: !directory.isEmpty, icon: .show))
+            if context.background || (paths.count == 1 && paths.first == context.directory) {
+                tools.append(MenuEntry("隐藏当前目录中的项目…", action: ActionRequest(action: .hideContents, paths: directory), enabled: !directory.isEmpty, icon: .hide))
+                tools.append(MenuEntry("取消隐藏当前目录中的项目…", action: ActionRequest(action: .showContents, paths: directory), enabled: !directory.isEmpty, icon: .show))
+            }
         }
-        if c.enabled.contains(.checksum) { tools.append(MenuEntry("复制 SHA-256", action: ActionRequest(action: .sha256, paths: context.files), enabled: !context.files.isEmpty && context.files.count <= 100, icon: .checksum)) }
-        if !tools.isEmpty { entries.append(MenuEntry("文件操作", children: tools, icon: .tools)) }
-        if c.enabled.contains(.imageConversion) {
-            let extensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "bmp", "gif", "webp"]
-            let images = context.files.filter { extensions.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }
-            entries.append(MenuEntry("图片转换", children: [
-                MenuEntry("转换为 PNG", action: ActionRequest(action: .convertPNG, paths: images), icon: .image),
-                MenuEntry("转换为 JPEG（白色背景）", action: ActionRequest(action: .convertJPEG, paths: images), icon: .image)
-            ], enabled: !images.isEmpty && images.count <= 100 && images.count == context.paths.count, icon: .image))
+        if !tools.isEmpty { groups[.tools] = MenuEntry("文件操作", children: tools, icon: .tools) }
+        let extensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "bmp", "gif", "webp"]
+        if c.enabled.contains(.imageConversion), onlyFiles, paths.allSatisfy({ extensions.contains(($0 as NSString).pathExtension.lowercased()) }) {
+            let formats: [(String, Action)] = [
+                ("转换为 PNG", .convertPNG), ("转换为 JPEG（白色背景）", .convertJPEG), ("转换为 HEIC", .convertHEIC),
+                ("压缩 JPEG（最长边 1920）", .compactJPEG), ("生成 PNG 缩略图（最长边 512）", .thumbnailPNG),
+                (paths.count > 1 ? "合并为一个 PDF…" : "另存为 PDF…", .imagesPDF)
+            ]
+            let children = formats.map { MenuEntry($0.0, action: ActionRequest(action: $0.1, paths: paths), icon: .image) }
+            groups[.images] = MenuEntry("图片转换", children: children, enabled: validSelection, icon: .image)
         }
+        var entries = c.menuOrder.compactMap { groups[$0] }
+        if !withinLimit { entries.insert(MenuEntry("一次最多选择 100 项，请分批操作", enabled: false, icon: .info), at: 0) }
+        if tooLong { entries.insert(MenuEntry("所选路径过长，请分批操作", enabled: false, icon: .info), at: 0) }
         if !entries.isEmpty { entries.append(MenuEntry("")) }
         entries.append(MenuEntry("RightPilot 设置…", action: ActionRequest(action: .settings), icon: .settings))
+        return entries
+    }
+
+    private static func templates(in directory: [String], configuration: Configuration) -> [MenuEntry] {
+        let enabled = Template.allCases.filter { configuration.templates.contains($0) }
+        func entry(_ template: Template) -> MenuEntry {
+            let label = template.title + (template.suffix.isEmpty ? "" : " (.\(template.suffix))")
+            return MenuEntry(label, action: ActionRequest(action: .createFile, paths: directory, template: template))
+        }
+        var entries = enabled.filter { !$0.isDeveloper }.map(entry)
+        let developer = enabled.filter(\.isDeveloper).map(entry)
+        if developer.count > 4 {
+            entries.append(MenuEntry("代码与配置", children: developer, icon: .shell))
+        } else { entries += developer }
+        let custom = configuration.customTemplates.filter(\.enabled)
+        if !entries.isEmpty && !custom.isEmpty { entries.append(MenuEntry("")) }
+        entries += custom.map { MenuEntry($0.name + " (.\($0.suffix))", action: ActionRequest(action: .createCustomFile, paths: directory, customTemplateID: $0.id)) }
         return entries
     }
 }

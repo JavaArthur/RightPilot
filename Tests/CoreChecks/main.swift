@@ -11,7 +11,6 @@ func check(_ name: String, _ body: () throws -> Bool) {
 func rejects(_ body: () throws -> Void) -> Bool { do { try body(); return false } catch { return true } }
 let root = FileManager.default.temporaryDirectory.appendingPathComponent("RightPilot-checks-" + UUID().uuidString)
 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: root) }
 
 for template in Template.allCases {
     check("create \(template.rawValue) with exact template bytes") {
@@ -51,6 +50,22 @@ check("multiselect raw paths preserve order") { try ClipboardText.render(["/a", 
 check("multiselect shell paths are separate arguments") { try ClipboardText.render(["/a b", "/c"], as: .shell) == "'/a b' '/c'" }
 check("file URL percent encodes special characters") { try ClipboardText.render(["/tmp/a #中.txt"], as: .fileURL) == URL(fileURLWithPath: "/tmp/a #中.txt").absoluteString }
 check("copy names") { try ClipboardText.render(["/a/中.txt", "/b/x"], as: .name) == "中.txt\nx" }
+check("copy parent paths preserves order and repeated parents") {
+    try ClipboardText.render(["/a/文 件.txt", "/a/x", "/root.txt", "/b/c"], as: .parent) == "/a\n/a\n/\n/b"
+}
+check("copy only the last extension with original case") {
+    try ClipboardText.render(["/a/archive.tar.gz", "/b/封面.PNG"], as: .fileExtension) == "gz\nPNG"
+}
+check("copy extension rejects mixed extensionless files and dotted directories") {
+    ["/a/README", "/a/.gitignore", "/a/folder.txt"].allSatisfy { path in
+        rejects { _ = try ClipboardText.render(["/a/a.txt", path], as: .fileExtension, isDirectory: { $0 == "/a/folder.txt" }) }
+    }
+}
+check("Markdown links escape brackets, backslashes and line breaks and retain file URLs") {
+    let paths = ["/a/中 [#]\\x\n().md", "/b/file ?.txt"]
+    let expected = "[中 \\[#\\]\\\\x ().md](<file:///a/%E4%B8%AD%20%5B%23%5D%5Cx%0A().md>)\n[file ?.txt](<file:///b/file%20%3F.txt>)"
+    return try ClipboardText.render(paths, as: .markdownLink) == expected
+}
 check("empty copy rejected") { rejects { _ = try ClipboardText.render([], as: .path) } }
 check("URL roundtrip preserves ID and unusual filename") {
     let request = ActionRequest(action: .copyPath, paths: ["/tmp/空 格?#'\n.txt"])
@@ -66,6 +81,36 @@ check("extraneous template rejected") { rejects { try ActionRequest(action: .set
 check("oversized selection rejected") { rejects { try ActionRequest(action: .copyPath, paths: Array(repeating: "/tmp/x", count: 101)).validate() } }
 check("oversized serialized paths rejected") { rejects { _ = try ActionRequest(action: .copyPath, paths: Array(repeating: "/" + String(repeating: "a", count: 400), count: 100)).url() } }
 check("future action version rejected") { var r = ActionRequest(action: .settings); r.version = 2; return rejects { try r.validate() } }
+// Exercise the inbound boundary without passing through the sender's validation.
+func inboundRequest(_ fields: [String: Any]) throws -> ActionRequest {
+    let base: [String: Any] = ["version": 1, "id": UUID().uuidString, "paths": ["/tmp/sample.txt"]]
+    let data = try JSONSerialization.data(withJSONObject: base.merging(fields) { _, value in value })
+    let url = URL(string: "rightpilot://action?payload=" + data.base64EncodedString())!
+    return try ActionRequest.decode(url)
+}
+check("editor payload requires a known app, a selection and no unrelated IDs") {
+    let editor = EditorChoice.vscode.rawValue
+    guard try inboundRequest(["action": "editor", "editor": editor]).editor == .vscode else { return false }
+    let invalid: [[String: Any]] = [
+        ["action": "editor"], ["action": "editor", "editor": "com.example.OtherApp"],
+        ["action": "editor", "editor": editor, "paths": []],
+        ["action": "editor", "editor": editor, "favoriteID": UUID().uuidString],
+        ["action": "copyPath", "editor": editor]
+    ]
+    return invalid.allSatisfy { fields in rejects { _ = try inboundRequest(fields) } }
+}
+check("favorite and clipboard requests reject missing or extra paths and identifiers") {
+    let id = UUID().uuidString
+    let invalid: [[String: Any]] = [
+        ["action": "favorite", "favoriteID": id],
+        ["action": "copyFavorite"], ["action": "copyFavorite", "favoriteID": id, "paths": []],
+        ["action": "copyFavorite", "favoriteID": "not-a-uuid"],
+        ["action": "copyTo", "favoriteID": id], ["action": "pasteText", "paths": []],
+        ["action": "pasteImage", "paths": ["/a", "/b"]], ["action": "pasteText", "template": "text"],
+        ["action": "duplicate", "paths": ["/a/../b"]], ["action": "unknown"]
+    ]
+    return invalid.allSatisfy { fields in rejects { _ = try inboundRequest(fields) } }
+}
 let store = root.appendingPathComponent("config.json")
 check("configuration roundtrip and IPC") {
     var config = Configuration.initial(home: root); config.terminal = .iterm; config.enabled.remove(.fileURL)
@@ -78,10 +123,11 @@ check("corrupt config is preserved") {
     let current = try Data(contentsOf: store); return rejected && current == data
 }
 check("future config is rejected without changing file") {
-    var config = Configuration(); config.version = 3
+    var config = Configuration(); config.version = Configuration.currentVersion + 1
     let data = try JSONEncoder().encode(config); try data.write(to: store)
     let rejected = rejects { _ = try ConfigurationStore.read(store, fallback: Configuration()) }
-    let current = try Data(contentsOf: store); return rejected && current == data
+    let saveRejected = rejects { try ConfigurationStore.save(Configuration(), to: store) }
+    let current = try Data(contentsOf: store); return rejected && saveRejected && current == data
 }
 check("missing config uses fallback") { let fallback = Configuration.initial(home: root); return try ConfigurationStore.read(root.appendingPathComponent("missing.json"), fallback: fallback) == fallback }
 check("duplicate favorite IDs rejected") { var c = Configuration(); let f = Favorite(name: "x", path: root.path); c.favorites = [f, f]; return rejects { try c.validate() } }
@@ -100,6 +146,87 @@ check("no context disables file actions but leaves settings") {
 }
 check("templates respect selected set") { var c = Configuration(); c.templates = [.json]; let items = MenuPolicy.entries(context: MenuContext(target: root, selected: [], background: true, isDirectory: isDir), configuration: c); return items.first?.children.count == 1 && items.first?.children.first?.action?.template == .json }
 check("favorites requests use ID not an injected path") { var c = Configuration(); let f = Favorite(name: "常用", path: root.path); c.favorites = [f]; let items = MenuPolicy.entries(context: MenuContext(target: root, selected: [], background: true, isDirectory: isDir), configuration: c); let r = items.first(where: { $0.title == "常用目录" })?.children.first?.action; return r?.favoriteID == f.id && r?.paths.isEmpty == true }
+
+func enabledActions(_ items: [MenuEntry]) -> [ActionRequest] {
+    items.filter(\.enabled).flatMap { item in
+        if let action = item.action { return [action] }
+        return enabledActions(item.children)
+    }
+}
+func menuActions(_ selection: [URL], background: Bool = false, config: Configuration = Configuration(),
+                 editors: [EditorChoice] = EditorChoice.allCases) -> [ActionRequest] {
+    let context = MenuContext(target: root, selected: selection, background: background, isDirectory: isDir)
+    return enabledActions(MenuPolicy.entries(context: context, configuration: config, editors: editors))
+}
+let images = ["a.PNG", "b.Jpeg"].map { root.appendingPathComponent($0) }
+check("all menu actions, templates and editor choices survive URL dispatch") {
+    var c = Configuration.initial(home: root)
+    c.customTemplates = [CustomTemplate(name: "示例", suffix: "md", body: "private")]
+    let requests = menuActions(images, config: c) + menuActions([], background: true, config: c)
+    for request in requests {
+        guard try ActionRequest.decode(request.url()) == request else { return false }
+    }
+    return Set(requests.map(\.action)) == Set(Action.allCases)
+        && Set(requests.compactMap(\.template)) == Set(Template.allCases)
+        && Set(requests.compactMap(\.editor)) == Set(EditorChoice.allCases)
+        && Set(requests.map(\.id)).count == requests.count
+}
+check("background and selectionless toolbar exclude stale selection-only operations") {
+    for actions in [menuActions([file], background: true), menuActions([])] {
+        let kinds = Set(actions.map(\.action))
+        guard kinds.isSuperset(of: [.pasteText, .pasteImage, .copyPath, .hideContents, .showContents]),
+              kinds.isDisjoint(with: [.sha256, .duplicate, .fileInfo, .copyTo, .copyExtension, .hideItems]),
+              !actions.contains(where: { $0.editor == .textEdit }),
+              actions.allSatisfy({ $0.paths.isEmpty || $0.paths == [root.path] }) else { return false }
+    }
+    return true
+}
+check("single folder targets itself, mixed folders do not implicitly process only the files") {
+    let directory = menuActions([folder])
+    let mixed = menuActions([folder, file])
+    return directory.first(where: { $0.action == .pasteText })?.paths == [folder.path]
+        && directory.first(where: { $0.action == .showContents })?.paths == [folder.path]
+        && Set(mixed.map(\.action)).isDisjoint(with: [.sha256, .copyExtension, .hideContents, .showContents])
+        && !mixed.contains(where: { $0.editor == .textEdit })
+        && mixed.first(where: { $0.action == .fileInfo })?.paths == [folder.path, file.path]
+}
+check("cross-directory Finder search results never use the search target as a destination") {
+    let selection = [file, folder.appendingPathComponent("other.txt")]
+    let actions = menuActions(selection)
+    return Set(actions.map(\.action)).isDisjoint(with: [.createFile, .createFolder, .pasteText, .pasteImage, .terminal, .addFavorite])
+        && actions.first(where: { $0.action == .copyPath })?.paths == selection.map(\.path)
+}
+check("editor list only offers available, compatible applications") {
+    let editors: [EditorChoice] = [.cursor, .textEdit]
+    return menuActions([file], editors: []).compactMap(\.editor).isEmpty
+        && menuActions([file], editors: editors).compactMap(\.editor) == editors
+        && menuActions([folder], editors: editors).compactMap(\.editor) == [.cursor]
+}
+check("copy to favorite binds the chosen ID and selection, never the destination path") {
+    var config = Configuration.initial(home: root)
+    let destinations = menuActions(images, config: config).filter { $0.action == .copyFavorite }
+    guard destinations.compactMap(\.favoriteID) == config.favorites.map(\.id),
+          destinations.allSatisfy({ $0.paths == images.map(\.path) }) else { return false }
+    for feature in [Feature.favorites, .copyTo] {
+        config.enabled.remove(feature)
+        guard !menuActions(images, config: config).contains(where: { $0.action == .copyFavorite }) else { return false }
+        config.enabled.insert(feature)
+    }
+    return true
+}
+check("100 images support batch operations, 101 never dispatch partial selections") {
+    let selection = (0..<100).map { URL(fileURLWithPath: "/sample/图\($0).png") }
+    let actions = menuActions(selection)
+    let batch: Set<Action> = [.copyPath, .fileInfo, .duplicate, .convertHEIC, .compactJPEG, .thumbnailPNG, .sha256]
+    for kind in batch {
+        guard let request = actions.first(where: { $0.action == kind }), request.paths == selection.map(\.path),
+              try ActionRequest.decode(request.url()) == request else { return false }
+    }
+    let excessive = MenuContext(target: root, selected: selection + images.prefix(1), background: false, isDirectory: isDir)
+    let entries = MenuPolicy.entries(context: excessive, configuration: Configuration(), editors: [.vscode])
+    return entries.first?.enabled == false && entries.first?.title.contains("100") == true
+        && enabledActions(entries).map(\.action) == [.settings]
+}
 check("exclusive creation permits one concurrent winner") {
     let lock = NSLock(); var wins = 0
     DispatchQueue.concurrentPerform(iterations: 20) { _ in
@@ -111,8 +238,9 @@ check("v1 settings migration preserves disabled features and favorites") {
     var c = Configuration(); c.enabled = [.terminal, .favorites]; c.templates = [.json]
     c.favorites = [Favorite(name: "mine", path: root.path)]
     var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(c)) as! [String: Any]; object["version"] = 1
+    object.removeValue(forKey: "customTemplates"); object.removeValue(forKey: "menuOrder")
     let migrated = try JSONDecoder().decode(Configuration.self, from: JSONSerialization.data(withJSONObject: object))
-    return migrated.version == 2 && !migrated.enabled.contains(.copyPath) && migrated.enabled.contains(.visibility) && migrated.templates.contains(.rtf) && !migrated.templates.contains(.shell) && migrated.favorites == c.favorites
+    return migrated.version == Configuration.currentVersion && !migrated.enabled.contains(.copyPath) && migrated.enabled.contains(.visibility) && migrated.templates.contains(.rtf) && !migrated.templates.contains(.shell) && migrated.favorites == c.favorites
 }
 check("RTF has a real format header") { String(decoding: Template.rtf.contents, as: UTF8.self).hasPrefix("{\\rtf1") }
 check("new operation protocol roundtrip") {
@@ -161,12 +289,241 @@ check("copy refuses directory into itself") { FileOperations.copy([root.path], t
 check("mixed copy success reports partial failure") { let r = FileOperations.copy([root.appendingPathComponent("sample.json").path, root.appendingPathComponent("nonexistent").path], to: folder); return r.succeeded.count == 1 && r.failures.count == 1 }
 check("image menu rejects mixed nonimage selection") {
     let ctx = MenuContext(target: root, selected: [root.appendingPathComponent("a.png"), file], background: false, isDirectory: isDir)
-    return MenuPolicy.entries(context: ctx, configuration: Configuration()).first(where: { $0.title == "图片转换" })?.enabled == false
+    return !MenuPolicy.entries(context: ctx, configuration: Configuration()).contains { $0.icon == .image }
 }
 check("background visibility targets directory not stale selection") {
     let ctx = MenuContext(target: root, selected: [file], background: true, isDirectory: isDir)
     let tools = MenuPolicy.entries(context: ctx, configuration: Configuration()).first(where: { $0.title == "文件操作" })!.children
     return tools.first(where: { $0.action?.action == .hideItems }) == nil && tools.first(where: { $0.action?.action == .showContents })?.action?.paths == [root.path]
 }
+check("v2 migration and backup preserve exact original bytes") {
+    let url = root.appendingPathComponent("legacy.json")
+    var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Configuration())) as! [String: Any]
+    object["version"] = 2; object.removeValue(forKey: "customTemplates"); object["enabled"] = ["copyPath"]
+    object.removeValue(forKey: "menuOrder")
+    let old = try JSONSerialization.data(withJSONObject: object); try old.write(to: url)
+    var migrated = try ConfigurationStore.read(url, fallback: Configuration())
+    let expected: Set<Feature> = [.copyPath, .copyStem, .fromClipboard, .copyParent, .copyExtension, .markdownLink, .editor, .duplicate, .fileInfo]
+    guard migrated.version == Configuration.currentVersion, migrated.enabled == expected, migrated.customTemplates.isEmpty else { return false }
+    migrated.revealCreated = false; try ConfigurationStore.save(migrated, to: url)
+    return try Data(contentsOf: url.appendingPathExtension("v2.backup")) == old && ConfigurationStore.read(url, fallback: Configuration()) == migrated
+}
+check("v3 upgrades without mutating old settings and backs up the original on first save") {
+    let url = root.appendingPathComponent("legacy-v3.json")
+    let backup = url.appendingPathExtension("v3.backup")
+    var original = Configuration.initial(home: root)
+    original.enabled = [.newFile, .copyPath, .favorites]
+    original.templates = [.json, .text]
+    original.customTemplates = [CustomTemplate(name: "周报", suffix: "md", body: "# 周报\n", enabled: false)]
+    original.terminal = .iterm; original.revealCreated = false
+    var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as! [String: Any]
+    object["version"] = 3; object.removeValue(forKey: "menuOrder")
+    let bytes = try JSONSerialization.data(withJSONObject: object, options: .prettyPrinted)
+    try bytes.write(to: url)
+    var migrated = try ConfigurationStore.read(url, fallback: Configuration())
+    guard migrated.version == 4, migrated.menuOrder == MenuSection.allCases,
+          migrated.favorites == original.favorites, migrated.customTemplates == original.customTemplates,
+          migrated.terminal == .iterm, !migrated.revealCreated,
+          migrated.enabled.isSuperset(of: original.enabled.union([.fromClipboard, .editor, .duplicate])),
+          migrated.enabled.isDisjoint(with: [.copyStem, .copyTo, .terminal]),
+          migrated.templates.isSuperset(of: [.text, .json, .docx, .xlsx, .pptx, .empty]),
+          migrated.templates.isDisjoint(with: [.shell, .html, .markdown]),
+          try Data(contentsOf: url) == bytes, !FileManager.default.fileExists(atPath: backup.path) else { return false }
+    migrated.enabled.remove(.editor); migrated.templates.remove(.xlsx)
+    try ConfigurationStore.save(migrated, to: url)
+    let saved = try ConfigurationStore.read(url, fallback: Configuration())
+    // Restoring an older configuration must not replace the first migration backup.
+    try JSONSerialization.data(withJSONObject: object).write(to: url)
+    try ConfigurationStore.save(migrated, to: url)
+    return try saved == migrated && Data(contentsOf: backup) == bytes
+}
+check("v4 menu order survives save, IPC and rendering while settings stays last") {
+    var c = Configuration(); c.enabled = [.terminal, .newFolder, .copyPath]
+    c.menuOrder.reverse()
+    let url = root.appendingPathComponent("order.json")
+    try ConfigurationStore.save(c, to: url)
+    let saved = try ConfigurationStore.read(url, fallback: Configuration())
+    let revision = UUID()
+    let snapshot = try PilotIPC.snapshot(PilotIPC.encode(saved, revision: revision))
+    let decoded = try snapshot.configuration()
+    let ctx = MenuContext(target: root, selected: [], background: true, isDirectory: isDir)
+    let entries = MenuPolicy.entries(context: ctx, configuration: decoded)
+    return snapshot.revision == revision && decoded == c && saved == c
+        && entries.compactMap { $0.action?.action } == [.terminal, .copyPath, .createFolder, .settings]
+        && entries.last?.action?.action == .settings
+}
+check("v4 rejects and preserves malformed configuration fields") {
+    let c = Configuration()
+    let url = root.appendingPathComponent("broken-v4.json")
+    let order = c.menuOrder.map(\.rawValue)
+    var repeated = order; repeated[0] = repeated[1]
+    let badFields: [(String, Any?)] = [
+        ("menuOrder", nil), ("menuOrder", Array(order.dropFirst())), ("menuOrder", repeated),
+        ("menuOrder", ["unknown"] + Array(order.dropFirst())), ("customTemplates", nil)
+    ]
+    for (field, value) in badFields {
+        var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(c)) as! [String: Any]
+        object[field] = value
+        let bytes = try JSONSerialization.data(withJSONObject: object); try bytes.write(to: url)
+        guard rejects({ _ = try ConfigurationStore.read(url, fallback: c) }),
+              rejects({ try ConfigurationStore.save(c, to: url) }), try Data(contentsOf: url) == bytes else { return false }
+    }
+    return true
+}
+check("old IPC snapshots use default order, invalid and future snapshots are rejected") {
+    var snapshot = MenuSnapshot(Configuration())
+    func decode() throws -> Configuration { try PilotIPC.decode(String(decoding: JSONEncoder().encode(snapshot), as: UTF8.self)) }
+    snapshot.menuOrder = nil
+    guard try decode().menuOrder == MenuSection.allCases else { return false }
+    snapshot.menuOrder = Array(repeating: .editor, count: MenuSection.allCases.count)
+    guard rejects({ _ = try decode() }) else { return false }
+    snapshot.menuOrder = MenuSection.allCases; snapshot.version += 1
+    return rejects { _ = try decode() }
+}
+check("saving over externally damaged configuration is rejected") {
+    let url = root.appendingPathComponent("damaged.json"); let bytes = Data("broken".utf8); try bytes.write(to: url)
+    let rejected = rejects { try ConfigurationStore.save(Configuration(), to: url) }
+    return try rejected && Data(contentsOf: url) == bytes
+}
+check("custom template body roundtrip and metadata-only IPC") {
+    var c = Configuration(); let template = CustomTemplate(name: "会议记录", suffix: "md", body: "# 私有正文\n")
+    c.customTemplates = [template]
+    let text = try PilotIPC.encode(c); let decoded = try PilotIPC.decode(text)
+    let roundtrip = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(c))
+    return roundtrip == c && !text.contains("私有正文") && decoded.customTemplates.first?.id == template.id && decoded.customTemplates.first?.body == ""
+}
+check("custom template limits and invalid suffixes rejected") {
+    let invalid = ["../txt", ".txt", "", "a/b", "txt\n"]
+    for suffix in invalid { if !rejects({ try CustomTemplate(name: "x", suffix: suffix, body: "").validate() }) { return false } }
+    return rejects { try CustomTemplate(name: "x", suffix: "txt", body: String(repeating: "a", count: 65537)).validate() }
+        && rejects { try CustomTemplate(name: "x", suffix: "txt", body: "a\0b").validate() }
+}
+check("custom template total size and ID limits") {
+    var c = Configuration(); let t = CustomTemplate(name: "x", suffix: "txt", body: "")
+    c.customTemplates = [t, t]; guard rejects({ try c.validate() }) else { return false }
+    c.customTemplates = (0..<31).map { CustomTemplate(name: "\($0)", suffix: "txt", body: "") }; guard rejects({ try c.validate() }) else { return false }
+    c.customTemplates = (0..<17).map { CustomTemplate(name: "\($0)", suffix: "txt", body: String(repeating: "a", count: 65536)) }
+    return rejects { try c.validate() }
+}
+check("custom action validates identifiers and does not carry body") {
+    let id = UUID(); let request = ActionRequest(action: .createCustomFile, paths: [root.path], customTemplateID: id)
+    return try ActionRequest.decode(request.url()) == request
+        && rejects { try ActionRequest(action: .createCustomFile, paths: [root.path]).validate() }
+        && rejects { try ActionRequest(action: .copyName, paths: [root.path], customTemplateID: id).validate() }
+}
+check("custom menu honors enabled order and uses stable IDs") {
+    var c = Configuration(); c.templates = []
+    let a = CustomTemplate(name: "A", suffix: "md", body: "secret")
+    let b = CustomTemplate(name: "B", suffix: "txt", body: "", enabled: false)
+    let d = CustomTemplate(name: "D", suffix: "json", body: "{}")
+    c.customTemplates = [a, b, d]
+    let ctx = MenuContext(target: root, selected: [], background: true, isDirectory: { _ in true })
+    let entries = MenuPolicy.entries(context: ctx, configuration: c)
+    return entries.first?.children.map { $0.action?.customTemplateID } == [a.id, d.id]
+}
+check("copy stem preserves directory dotfiles and removes only last extension") {
+    try ClipboardText.render(["/a/archive.tar.gz", "/a/.gitignore", "/a/plain", "/a/folder.txt", "/a/中文 空格.md"], as: .stem, isDirectory: { $0 == "/a/folder.txt" }) == "archive.tar\n.gitignore\nplain\nfolder.txt\n中文 空格"
+}
+check("copy stem request roundtrip") { let r = ActionRequest(action: .copyStem, paths: ["/a/x.tar.gz"]); return try ActionRequest.decode(r.url()) == r }
+check("name suggestion skips dangling symlink") {
+    let link = root.appendingPathComponent("suggest.txt"); try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: root.appendingPathComponent("no-target").path)
+    return FileCreator.suggestedName(in: root, stem: "suggest", suffix: "txt") == "suggest 2.txt"
+}
+check("hash cancellation happens between bounded reads") {
+    let url = try FileCreator.write(Data(repeating: 7, count: 3 * 1024 * 1024), in: root, name: "cancel.bin")
+    let token = CancellationToken(); var read: Int64 = 0
+    do { _ = try FileOperations.sha256(url.path, cancellation: token) { value, _ in read = value; token.cancel() }; return false }
+    catch is OperationCancelled { return read == 1024 * 1024 }
+}
+check("directory enumeration stops above 1000 direct children") {
+    let directory = root.appendingPathComponent("many"); try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    for n in 0...1000 { try Data().write(to: directory.appendingPathComponent("\(n)")) }
+    return rejects { _ = try FileOperations.immediateChildren(of: directory.path) }
+}
+check("snapshot revision is echoed without exposing template content") {
+    let id = UUID(); let snapshot = try PilotIPC.snapshot(PilotIPC.encode(Configuration(), revision: id))
+    return snapshot.revision == id
+}
+check("structured report retains all failures and destinations") {
+    var report = TaskReport(title: "复制")
+    report.items = (0..<15).map { ItemResult(source: "/source/\($0)", status: .failed, message: "错误 \($0)") }
+    report.items.append(ItemResult(source: "/a", destination: "/b", status: .succeeded))
+    return report.failed == 15 && report.succeeded == 1 && report.text.contains("错误 14") && report.text.contains("/a → /b")
+}
+check("incomplete file cleanup never removes a replaced pathname") {
+    let url = root.appendingPathComponent("incomplete.bin")
+    let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o600)); guard fd >= 0 else { return false }
+    defer { Darwin.close(fd) }
+    try FileManager.default.moveItem(at: url, to: root.appendingPathComponent("original-incomplete.bin"))
+    try Data("replacement".utf8).write(to: url)
+    FileCreator.removeIncompleteFile(url, descriptor: fd)
+    return try Data(contentsOf: url) == Data("replacement".utf8)
+}
+check("oversized Finder selection bounds retained paths and metadata lookups") {
+    var reads = 0
+    let urls = (0..<10_000).map { root.appendingPathComponent("selection-\($0).txt") }
+    let context = MenuContext(target: nil, selected: urls, background: false) { _ in reads += 1; return false }
+    let entries = MenuPolicy.entries(context: context, configuration: Configuration())
+    let hash = entries.flatMap(\.children).first { $0.action?.action == .sha256 }
+    return context.paths.count == 101 && context.directory == nil && reads <= 101 && hash?.enabled == false
+}
+check("pasting a bare filename restores the suffix without changing explicit names") {
+    try FileCreator.completedName("测试", suffix: "txt") == "测试.txt"
+        && FileCreator.completedName("周报.TXT", suffix: "txt") == "周报.TXT"
+        && FileCreator.completedName(".env", suffix: "txt") == ".env"
+        && FileCreator.completedName("Makefile", suffix: nil) == "Makefile"
+        && FileCreator.completedName("日志.yaml", suffix: "txt") == "日志.yaml"
+        && rejects { _ = try FileCreator.completedName("..", suffix: "json") }
+        && rejects { _ = try FileCreator.completedName(String(repeating: "a", count: 255), suffix: "txt") }
+}
+check("collision suggestion fits byte budget and preserves extension") {
+    let stem = String(repeating: "文", count: 83) + "a"
+    _ = try FileCreator.write(Data(), in: root, name: stem + ".txt")
+    let next = FileCreator.suggestedName(in: root, stem: stem, suffix: "txt")
+    try FileCreator.validateName(next)
+    return next.hasSuffix(" 2.txt") && FileCreator.suggestedName(in: root, stem: "Makefile", suffix: "") == "Makefile"
+}
+check("copies use numbered names without overwriting earlier copies") {
+    let source = try FileCreator.write(Data("original".utf8), in: root, name: "报告.tar.gz")
+    let one = try FileOperations.duplicate(source.path)
+    let two = try FileOperations.duplicate(source.path)
+    return try one.lastPathComponent == "报告.tar 副本.gz" && two.lastPathComponent == "报告.tar 副本 2.gz"
+        && [one, two, source].allSatisfy { try Data(contentsOf: $0) == Data("original".utf8) }
+}
+check("directory copies retain children and symlinks are not followed") {
+    let source = try FileCreator.create(in: root, name: "v1.0", template: nil)
+    _ = try FileCreator.write(Data("notes".utf8), in: source, name: "README")
+    let copy = try FileOperations.duplicate(source.path)
+    let link = root.appendingPathComponent("shortcut")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+    return try copy.lastPathComponent == "v1.0 副本"
+        && Data(contentsOf: copy.appendingPathComponent("README")) == Data("notes".utf8)
+        && FileOperations.details(link.path).contains("符号链接")
+        && FileOperations.details(copy.appendingPathComponent("README").path).contains("5 字节")
+        && rejects { _ = try FileOperations.duplicate(link.path) }
+}
+check("Finder requests focus for form actions and keeps it for clipboard-only actions") {
+    [Action.createFile, .createFolder, .createCustomFile, .pasteText, .pasteImage, .imagesPDF, .copyTo, .settings].allSatisfy(\.activatesHost)
+        && [Action.copyName, .copyPath, .copyParent, .copyExtension, .markdownLink, .favorite, .terminal].allSatisfy { !$0.activatesHost }
+}
+check("binary template names always end in the actual format") {
+    try FileCreator.completedName("2026.12", suffix: "docx", requireSuffix: true) == "2026.12.docx"
+        && FileCreator.completedName("截图.PNG", suffix: "png", requireSuffix: true) == "截图.PNG"
+        && rejects { _ = try FileCreator.completedName(".txt", suffix: "txt") }
+}
+check("default folder IDs survive a fresh launch without saved preferences") {
+    let old = Configuration.initial(home: root)
+    let fresh = Configuration.initial(home: root)
+    try fresh.validate()
+    return old.favorites == fresh.favorites && fresh.favorites.count == 3
+}
+check("long paths cannot trigger oversized menu actions") {
+    let items = (0..<100).map { root.appendingPathComponent(String(repeating: "a", count: 230) + "\($0).png") }
+    let context = MenuContext(target: root, selected: items, background: false, isDirectory: isDir)
+    let menu = MenuPolicy.entries(context: context, configuration: Configuration())
+    return menu.first?.title.contains("路径过长") == true && !enabledActions(menu).contains { $0.paths.count == items.count }
+}
+// exit() bypasses top-level defer blocks, including on a successful run.
+try FileManager.default.removeItem(at: root)
 print("Core checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

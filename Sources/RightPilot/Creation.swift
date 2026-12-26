@@ -1,0 +1,90 @@
+import AppKit
+
+extension AppDelegate {
+    func copy(_ paths: [String], to destination: URL) {
+        tasks.run(title: "复制到目录", paths: paths) { path, _, _ in
+            let result = FileOperations.copy([path], to: destination)
+            return ItemResult(source: path, destination: result.succeeded.first ?? destination.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent).path,
+                              status: result.failures.isEmpty ? .succeeded : .failed, message: result.failures.first ?? "")
+        }
+    }
+
+    func create(path: String, content: Data?, suffix: String?, title: String, requireSuffix: Bool = false) {
+        let stem = content == nil ? "新建文件夹" : "未命名"
+        let hint = suffix.map { requireSuffix ? "文件名将以 .\($0) 结尾" : "不填扩展名时自动补上 .\($0)" } ?? (content == nil ? "文件夹名称" : "可输入完整文件名，如 .env 或 Makefile")
+        prepareName(in: path, stem: stem, suffix: suffix, title: title, label: hint) { folder, form, initialName in
+            form.onSubmit = { [weak form] values, done in
+                let reveal = self.model.configuration.revealCreated
+                self.tasks.worker.async {
+                    let created = Result { () throws -> URL in
+                        let name = try FileCreator.completedName(values[0], suffix: suffix, requireSuffix: requireSuffix)
+                        if let content { return try FileCreator.write(content, in: folder, name: name) }
+                        return try FileCreator.create(in: folder, name: name, template: nil)
+                    }
+                    switch created {
+                    case .success(let url):
+                        DispatchQueue.main.async {
+                            done(.success(()))
+                            if reveal { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        }
+                    case .failure(let error):
+                        var suggestion = initialName
+                        if let name = try? FileCreator.completedName(values[0], suffix: suffix, requireSuffix: requireSuffix) {
+                            let ext = content == nil ? "" : (name as NSString).pathExtension
+                            let base = ext.isEmpty ? name : (name as NSString).deletingPathExtension
+                            suggestion = FileCreator.suggestedName(in: folder, stem: base, suffix: ext)
+                        }
+                        let alternative = suggestion
+                        DispatchQueue.main.async {
+                            form?.suggestion = alternative == values[0] ? nil : { alternative }
+                            done(.failure(error))
+                        }
+                    }
+                }
+            }
+            self.dialogs.form(form, selectStem: content != nil) { self.tasks.finish() }
+        }
+    }
+
+    func createPDF(_ paths: [String]) {
+        let first = URL(fileURLWithPath: paths[0])
+        let stem = paths.count == 1 ? first.deletingPathExtension().lastPathComponent : "合并图片"
+        let hint = "\(paths.count) 张图片按 Finder 提供的顺序排版，每页一张，保留原图。"
+        prepareName(in: first.deletingLastPathComponent().path, stem: stem, suffix: "pdf", title: "图片存为 PDF", label: hint) { folder, form, _ in
+            var approvedName: String?
+            form.onSubmit = { values, done in
+                do {
+                    let name = try FileCreator.completedName(values[0], suffix: "pdf")
+                    guard (name as NSString).pathExtension.lowercased() == "pdf" else { throw PilotError.invalid("请使用 .pdf 扩展名。") }
+                    approvedName = name
+                    done(.success(()))
+                } catch { done(.failure(error)) }
+            }
+            self.dialogs.form(form, selectStem: true) {
+                guard let name = approvedName else { self.tasks.finish(); return }
+                self.tasks.run(title: "图片存为 PDF · \(paths.count) 页", paths: [paths[0]]) { path, token, progress in
+                    let url = try ImagePDF.combine(paths, in: folder, name: name, cancellation: token, progress: progress)
+                    return ItemResult(source: path, destination: url.path, status: .succeeded, message: "已生成 \(paths.count) 页 PDF")
+                }
+            }
+        }
+    }
+
+    private func prepareName(in path: String, stem: String, suffix: String?, title: String, label: String,
+                             present: @escaping (URL, FormPanel, String) -> Void) {
+        tasks.worker.async {
+            let result = Result { () throws -> (URL, String) in
+                let folder = try Paths.directory(path)
+                return (folder, FileCreator.suggestedName(in: folder, stem: stem, suffix: suffix))
+            }
+            DispatchQueue.main.async {
+                switch result {
+                case .failure(let error): self.tasks.fail(error)
+                case .success(let (folder, name)):
+                    let form = FormPanel(title: title, message: "创建位置：\(folder.path)", fields: [FormField(label: label, value: name)], submit: "创建")
+                    present(folder, form, name)
+                }
+            }
+        }
+    }
+}

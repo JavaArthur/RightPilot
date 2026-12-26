@@ -13,6 +13,16 @@ final class MenuRequestRegistry {
     func request(for tag: Int) -> ActionRequest? { requests[tag] }
 }
 enum MenuRenderer {
+    static func context(target: URL?, selected: [URL], background: Bool) -> MenuContext {
+        MenuContext(target: target, selected: selected, background: background, isPackage: {
+            (try? $0.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
+        }, isDirectory: {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        })
+    }
+    static var installedEditors: [EditorChoice] {
+        EditorChoice.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.rawValue) != nil }
+    }
     static func make(_ entries: [MenuEntry], target: AnyObject, selector: Selector, registry: MenuRequestRegistry) -> NSMenu {
         let menu = NSMenu(); menu.autoenablesItems = false
         for entry in entries {

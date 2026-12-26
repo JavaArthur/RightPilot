@@ -2,7 +2,10 @@ import AppKit
 
 // The user-selected Click artwork is shared by the host and Finder extension.
 enum PilotArtwork {
+    private static var brands: [CGFloat: NSImage] = [:]
+    private static var menus: [MenuIcon: NSImage] = [:]
     static func brand(size: CGFloat, sourceURL: URL? = nil) -> NSImage {
+        if sourceURL == nil, let cached = brands[size] { return cached }
         let url = sourceURL ?? Bundle.main.url(forResource: "AppIcon", withExtension: "png")
         let source = url.flatMap { NSImage(contentsOf: $0) }
             ?? NSImage(systemSymbolName: "computermouse.fill", accessibilityDescription: "RightPilot")!
@@ -16,15 +19,17 @@ enum PilotArtwork {
         source.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
         image.unlockFocus()
         image.isTemplate = false
+        if sourceURL == nil, brands.count < 8 { brands[size] = image }
         return image
     }
     static func menu(_ icon: MenuIcon) -> NSImage {
+        if let cached = menus[icon] { return cached }
         let color: NSColor
         switch icon {
         case .document, .folder: color = .systemGreen
         case .favorite, .addFavorite: color = .systemPink
-        case .path, .link, .copyTo: color = .systemTeal
-        case .terminal, .shell, .settings: color = .systemIndigo
+        case .path, .link, .copyTo, .clipboard: color = .systemTeal
+        case .terminal, .shell, .settings, .editor, .info: color = .systemIndigo
         case .hide, .show: color = .systemGray
         case .image: color = .systemPurple
         case .name, .checksum, .tools: color = .systemOrange
@@ -38,6 +43,6 @@ enum PilotArtwork {
             NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 12, height: 12).fill(using: .sourceIn)
             tinted.unlockFocus(); tinted.draw(in: NSRect(x: 2, y: 2, width: 12, height: 12))
         }
-        image.unlockFocus(); image.isTemplate = false; return image
+        image.unlockFocus(); image.isTemplate = false; menus[icon] = image; return image
     }
 }

@@ -1,24 +1,43 @@
 # RightPilot
 
-一个自用的原生 macOS 右键工具。Finder 文件或空白处右键 → **RightPilot**，也支持 Finder 工具栏入口和菜单栏“选择目录进行操作”。macOS 13+，Swift / AppKit / SwiftUI / FinderSync，无外部依赖。
+原生 macOS Finder 右键工具。支持 macOS 13 及以上，使用 Swift、AppKit、SwiftUI 和 FinderSync，无第三方运行时依赖。
 
-## 功能
+[下载最新版](https://github.com/JavaArthur/RightPilot/releases/latest) · [验证记录](VERIFICATION.md)
 
-- 新建 TXT、Markdown、JSON、YAML、Python、Shell、RTF、CSV、HTML、XML 文件，输入名称后创建；JSON 生成有效的 `{}`，脚本不会自动执行。
-- 新建文件夹；重名时建议编号，创建过程始终拒绝覆盖现有文件或符号链接。
-- 复制路径、Shell 安全引用路径、`file://` 链接、文件名；支持多选（最多 100 项，过长请求需分批）。
-- 在 Terminal 或已安装的 iTerm2 中打开当前目录；使用 NSWorkspace 和目录 URL，不拼接 shell 命令。
-- 添加、改名、排序和移除常用目录；移除只改菜单，不删除磁盘目录。
-- 开关菜单项和文件类型，选择新建后是否在 Finder 选中，设置登录启动。
-- 原创应用图标、Finder 根菜单图标和彩色功能图标；常用操作直接显示，其余按“更多复制 / 文件操作 / 图片转换”分组。
-- 隐藏／取消隐藏所选项目，或当前目录的直接子项：先确认范围，不递归、不重命名、不删除；跳过符号链接及点号文件。恢复入口在“文件操作 → 取消隐藏当前目录中的项目”。
-- 复制到指定目录：原件不变，不覆盖同名目标，批量操作逐项报告成功和失败。失败的复制可能留下未完成副本，请按报告检查。
-- 图片转 PNG/JPEG：保留原图、同名自动编号、应用 EXIF 方向，JPEG 透明区铺白。限制 100 MB / 4000 万像素，只处理单帧，动画或多页图片拒绝转换。
-- 复制文件 SHA-256：后台分块计算，只读取普通文件；文件中途变化会报错。批量结果附带路径。
+## 安装与使用
 
-在单个文件夹上右键，目录操作针对该文件夹；在文件上右键，目录操作针对其所在目录；在空白处右键，针对当前 Finder 目录。打开多个跨目录选项且无法确定目录时，禁用目录操作。
+打开 DMG，将 RightPilot 拖到“应用程序”，再启动。升级前请等任务完成并退出旧版，替换原位置的应用，避免保留两份正在使用的副本。预编译包包含 Apple Silicon 和 Intel 架构，使用 ad-hoc 签名，未做 Apple 公证。若系统拦截，请先核对下载来源和 SHA-256，参照 [Apple 的说明](https://support.apple.com/102445) 操作。
 
-## 构建、测试与安装
+1. 从菜单栏进入“RightPilot 设置”，点击“打开扩展设置”，确认 RightPilot 的 Finder 扩展已启用。
+2. 打开一个新的 Finder 窗口，在空白处、文件或文件夹上右键，进入 **RightPilot**。设置概览显示菜单同步回执。
+3. 在“右键菜单”中开关操作、调整主菜单顺序，并切换场景预览。也可从菜单栏直接选择文件或目录进行操作。
+
+## 1.3 功能
+
+| 使用场景 | 操作 |
+|---|---|
+| 新建文件与文件夹 | 默认选中文件名主体。可直接粘贴名称，粘贴包含相同后缀的完整名称时只保留一份后缀。切到其他应用复制内容后仍保留面板。重名时保留输入，可采用编号建议。 |
+| 空白文档 | TXT、Markdown、Word、Excel、PowerPoint、RTF、CSV，以及可输入任意扩展名的空白文件，如 `.env` 和 `Makefile`。Office 文档使用内置的空白 OOXML 结构。 |
+| 代码与配置 | JSON、YAML、XML、HTML、CSS、JavaScript、TypeScript、Swift、Java、Python、Shell、SQL。新建脚本不会执行。 |
+| 自定义模板 | 添加、导入、编辑、排序和停用 UTF-8 模板，最多 30 个，单个 64 KiB、合计 1 MiB。模板正文按原文写入。正文中按回车换行，⌘Return 保存。 |
+| 剪贴板存为文件 | 在目标目录中把纯文本存为 TXT，或把截图和 PNG／TIFF 图像内容存为 PNG。输入名称后确认写入。文本上限 8 MiB。请复制内容，Finder 复制的文件对象会被拒绝。 |
+| 更多复制 | 路径、Shell 引用路径、文件链接、名称、去扩展名的名称、扩展名、上级目录路径、Markdown 链接。多选保留顺序。 |
+| 快捷打开 | Terminal、iTerm2 和自定义常用目录。菜单自动识别 VS Code、Cursor、Zed、Sublime Text、BBEdit 及文本编辑。安装编辑器后可在设置中刷新并同步。 |
+| 文件操作 | 在原处创建编号副本，复制到任选目录或常用目录，查看文件大小、权限及时间，批量计算 SHA-256。复制到已有同名目标时保留原件和目标并报告冲突。 |
+| 隐藏与恢复 | 确认后只修改隐藏标记，跳过点号文件和符号链接。要恢复隐藏的项目，在所在目录空白处选择“文件操作 → 取消隐藏当前目录中的项目”。操作仅覆盖直接子项。 |
+| 图片转换 | 转 PNG、白底 JPEG、HEIC，生成最长边 1920 像素的压缩 JPEG 或 512 像素的透明 PNG 缩略图，小图不放大。支持单图转 PDF，或将多图按 Finder 提供的顺序合并成 PDF，每页一图，默认写入第一张图所在目录。 |
+
+在新建面板中可以使用 ⌘A、⌘C、⌘X、⌘V、⌘Z、⇧⌘Z，回车创建，Esc 取消。输入法组字时先由输入法处理确认与取消。设置窗口支持 ⌘1–⌘5 切页及 ⌘W 关闭。
+
+### 范围和限制
+
+- 在文件夹上右键会在该文件夹内新建。在文件或应用包上右键会使用其上级目录。空白处使用当前目录。跨目录多选时不猜测统一目标。一次最多 100 项，路径总长度超过传输限制时请分批。
+- 图片仅处理单帧、100 MiB 以内、不超过 4000 万像素的文件，按 EXIF 方向处理。所有转换保留原图。HEIC 编码取决于系统能力。
+- 任务窗口显示进度、排队和逐项结果，支持停止、复制报告和定位文件。历史仅在内存中保留最近 10 份，按文本总量 8 MiB 淘汰旧记录，保留最新完整报告。
+- 停止操作可能需要等待当前文件或系统调用完成。已完成的结果保留，复制失败可能留下不完整副本。计算哈希时如果剪贴板被更新，结果留在任务窗口，不覆盖刚复制的内容。
+- 不执行自定义命令，不申请辅助功能、输入监听、网络或管理员权限。移动、删除和更改权限继续使用 Finder。
+
+## 从源码构建
 
 需要 macOS Command Line Tools（`xcode-select --install`），不依赖完整 Xcode。
 
@@ -29,54 +48,49 @@ bash scripts/install.sh
 open "$HOME/Applications/RightPilot.app"
 ```
 
-构建产物为 `dist/RightPilot.app`，安装脚本默认安装到 `~/Applications/RightPilot.app`，仅更新同 Bundle ID 的已有应用，注册并启用自己的 Finder 扩展。系统如未加载，请在 RightPilot 设置页点击“打开扩展设置”检查开关，再新开 Finder 窗口。脚本不会关闭 Finder 或改动其他扩展。升级会先停止自己的主程序和扩展，之后需重新打开主程序。
+构建产物为 `dist/RightPilot.app`，安装脚本默认安装到 `~/Applications/RightPilot.app`，仅更新同 Bundle ID 的已有应用，先暂存并验签，再替换、注册并启用自己的 Finder 扩展。旧应用保留在安装目录内的隐藏备份目录，路径由脚本输出；替换后失败会恢复旧应用。系统如未加载，请在 RightPilot 设置页点击“打开扩展设置”检查开关，再新开 Finder 窗口。脚本不会关闭 Finder 或改动其他扩展。升级会请求主程序正常退出，若主程序仍在运行会停止替换。升级后需重新打开主程序。安装前请等待任务和设置保存结束。
 
-默认使用本机 ad-hoc 签名；可用 `SIGNING_IDENTITY='证书名称' bash scripts/build-app.sh` 选择已有证书。不是公证发布包。`ARCH=x86_64` 可用于交叉构建，但 Intel 运行未验证。
+默认使用本机 ad-hoc 签名；可用 `SIGNING_IDENTITY='证书名称' bash scripts/build-app.sh` 选择已有证书。不是公证发布包。`ARCH=universal bash scripts/build-app.sh` 同时编译 arm64 和 x86_64。Intel 仅在 Rosetta 下做过流程验证。
 
-`check.sh` 包含 Foundation 核心测试和 AppKit 原生适配测试；使用独立断言运行器，无需 XCTest。CI 在 macOS 上运行相同检查并构建、验签；CI 不验证 Finder 宿主菜单和真实终端窗口。
+`check.sh` 包含 Foundation 核心测试、AppKit 原生适配测试，主程序配置与任务队列检查、AppKit 编辑快捷键回归和 Office 包结构检查；使用独立断言运行器，无需 XCTest。CI 在 macOS 上运行相同检查并构建、验签；CI 不验证 Finder 宿主菜单和真实终端窗口。
 
 ## 使用与数据
 
-配置保存在 `~/Library/Application Support/RightPilot/config.json`。配置损坏或版本未知时保留原文件并暂停保存，界面显示错误。请修复文件后重启；不会悄悄用默认设置覆盖。可用 `--config /absolute/path.json` 指定隔离测试配置。
+配置保存在 `~/Library/Application Support/RightPilot/config.json`。配置损坏或版本未知时保留原文件并暂停保存，界面显示错误。可在设置中定位文件，修复后点击“重新读取配置”；不会用默认设置覆盖原文件。可用 `--config /absolute/path.json` 指定隔离测试配置，此模式不向 Finder 广播菜单设置，也使用独立的窗口尺寸记录。
 
 主程序为普通本机应用，文件访问仍受系统权限与 TCC 限制；扩展启用 App Sandbox，仅负责读取 Finder 上下文并生成菜单。不申请辅助功能、输入监听、网络或管理员权限。终端与 Finder 由系统 API 打开，不运行文件内容。
 
 主程序保持运行时，菜单设置立即同步到扩展；扩展保留上次配置快照。主程序退出后，点击操作会唤起它，新启动的扩展要等主程序运行后才能收到最新常用目录。首次启用请打开主程序检查同步回执。设置通知是本机同一登录会话的协调机制，不是秘密传输通道：只发送菜单设置和常用目录路径，不广播文件内容或命令。
 
-1.1 会把配置版本 1 升为版本 2，保留旧功能开关、常用目录及默认终端，只加入新增功能和模板。第一次保存设置才写回磁盘；受损配置继续保留原文件。
-
-## 与超级右键专业版的功能差异
-
-以下以本次研究的 2.2.6 安装包为参照，不代表该产品最新版本。
-
-| 功能 | RightPilot 1.1 的处理 |
-|---|---|
-| 菜单图标、新建文件、复制路径/名称、常用目录、终端 | 已实现；应用图标采用选定的 Click 原创图像，功能图标采用系统符号 |
-| 隐藏／取消隐藏、复制到目录、PNG/JPEG 转换 | 本次补齐；不覆盖、不递归隐藏、不动原图 |
-| 文件哈希 | 实现 SHA-256，未重复提供 MD5/SHA-1 等算法 |
-| 文档模板 | 10 种自建文本/富文本模板；没有复制商业软件的 Office/WPS/iWork/PSD/AI 模板 |
-| 剪切/粘贴、移动、彻底删除、授写权限 | 暂不做，避免数据丢失和权限修改；保留 Finder 自带操作 |
-| 压缩/解压、截图/贴图 | 不接入 FastZip/iShot，不重写相关引擎；可用系统压缩及独立工具 |
-| 全局手势、独立弹出菜单 | 不做，需要额外事件监听和权限维护 |
-| 多种编辑器快捷入口、AirDrop、桌面替身、自定义文件图标 | 暂不重复 Finder 自带“打开方式”、共享、制作替身和简介能力 |
-| 图标集生成、WebP 编码、文本翻译/二维码 Services | 暂不做，使用频率低于本轮补齐项，增加格式/服务维护范围 |
-
-本轮目标是日常 Finder 操作完整可用，不追求逐项复制商业软件的全部功能。
+1.3 可读取版本 1–3 的配置，首次修改设置并成功保存时升级到版本 4。旧开关、常用目录、自定义模板和默认终端保持不变，新增功能默认启用。首次保存时生成对应版本的 `config.json.v3.backup` 等备份，不覆盖已有备份。菜单快照只包含模板名称、扩展名等元数据，不包含正文。
 
 ## 实现结构
 
 | 路径 | 职责 |
 |---|---|
 | `Sources/RightPilotCore` | 配置、请求协议、菜单策略、独占文件创建 |
-| `Sources/RightPilot` | 菜单栏、设置窗口、动作队列与系统适配 |
+| `Sources/RightPilot` | 设置与编辑器、异步弹窗、独立任务队列、结果窗口及系统适配 |
 | `Sources/RightPilotFinder` | FinderSync 扩展、上下文快照、设置同步 |
-| `Shared` | NSMenu 渲染、跨进程 tag 映射、剪贴板与终端适配 |
+| `Shared` | NSMenu 渲染、跨进程 tag 映射、剪贴板、终端、图片与 PDF 适配 |
 | `Tests` | 文件、路径、协议、配置、菜单和原生适配回归检查 |
 
-扩展通过带 UUID 的 `rightpilot://action` 请求将每次操作送到固定的主应用路径，主程序校验协议、大小、路径和动作参数，排队并去重。Finder 会跨进程重建菜单项，因此以 tag 映射不可变操作快照，不依赖自定义 representedObject。常用目录请求只传 ID，由主程序解析自己的配置。
+扩展通过带 UUID 的 `rightpilot://action` 请求将每次操作送到固定的主应用路径，主程序校验协议、大小、路径和动作参数，排队并去重。Finder 会跨进程重建菜单项，因此以 tag 映射不可变操作快照，不依赖自定义 representedObject。常用目录和自定义模板请求只传 ID，由主程序解析自己的配置。
 
 本项目根据公开系统 API 与行为研究重新实现；未复制商业程序的源码、反编译伪代码、图标、模板或二进制。原研究证据不在此仓库。
 
 ## 验证
 
 本机验证结果与未覆盖范围见 [VERIFICATION.md](VERIFICATION.md)。接口依据：[Apple Finder Sync 指南](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html)、[分布式通知说明](https://developer.apple.com/documentation/foundation/distributednotificationcenter/post(name:object:userinfo:))。
+
+### 性能复现
+
+正确性检查不自动运行重负载。按需执行以下命令，在指定测试目录创建 1 GiB 稀疏哈希文件、100 张普通图片转换产物以及 4 张 4000 万像素转换产物：
+
+```sh
+xcrun swiftc -O -swift-version 5 Sources/RightPilotCore/*.swift Shared/ImageConverter.swift Tests/PerformanceChecks/main.swift -o .build/checks/PerformanceChecks
+.build/checks/PerformanceChecks "$PWD/verification/performance"
+```
+
+输出各阶段 RSS。峰值需配合进程采样；RSS 含系统框架映射，应同时记录 `vmmap -summary <pid>` 的 physical footprint，不能将两者混为同一指标。实测结果与未达预算见验证记录。
+
+隔离界面验证可添加 `--compact --light --verify-lifecycle`，分别检查最小窗口、浅色外观和窗口创建／释放次数；这些参数只有同时指定 `--config` 才生效。

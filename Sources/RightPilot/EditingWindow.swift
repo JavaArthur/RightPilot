@@ -3,6 +3,14 @@ import AppKit
 final class FormFieldEditor: NSTextView {
     var editingFilename = false
     var acceptsFileNames = false
+    var onPasteError: ((String) -> Void)?
+
+    override func paste(_ sender: Any?) {
+        guard acceptsFileNames else { super.paste(sender); return }
+        if !readSelection(from: .general) {
+            onPasteError?("请先复制文本或在 Finder 中复制一个项目。")
+        }
+    }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
         acceptsFileNames ? [.fileURL] + super.readablePasteboardTypes : super.readablePasteboardTypes
@@ -65,7 +73,19 @@ final class EditingWindow: NSWindow {
     }
 }
 
+// AppKit may route a backtab straight to the multiline text view instead
+// of consulting the window's key equivalents. Plain Tab still indents text.
+final class TemplateBodyView: NSTextView {
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if event.keyCode == 48, flags == .shift, !hasMarkedText(),
+           (window as? EditingPanel)?.moveBetweenFields?(true) == true { return }
+        super.keyDown(with: event)
+    }
+}
+
 final class EditingPanel: NSPanel {
+    var moveBetweenFields: ((Bool) -> Bool)?
     weak var submitButton: NSButton?
     weak var cancelButton: NSButton?
 
@@ -76,6 +96,8 @@ final class EditingPanel: NSPanel {
             // Return / Escape can activate the panel's default buttons.
             if text.hasMarkedText(), key == "\r" || key == "\u{3}" || key == "\u{1b}" { return false }
             let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+            if event.keyCode == 48, !text.hasMarkedText(), flags.isEmpty || flags == .shift,
+               moveBetweenFields?(flags == .shift) == true { return true }
             if key == "\u{1b}", flags.isEmpty, let cancelButton {
                 cancelButton.performClick(nil)
                 return true

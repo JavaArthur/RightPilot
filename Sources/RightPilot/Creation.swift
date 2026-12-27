@@ -102,22 +102,17 @@ extension AppDelegate {
     }
 }
 
-// Keep the system directory picker and provide an explicit paste route even
-// when its separate "Go to Folder" field does not receive the Edit shortcut.
+// A running system picker can ignore directoryURL assignments. Leave it
+// before confirming the pasted path to keep its old selection out of the copy.
 final class DirectoryPasteView: NSStackView {
     private weak var picker: NSOpenPanel?
-    private let worker: DispatchQueue
-    private let pasteboard: () -> NSPasteboard
-    private let button = NSButton(title: "粘贴目录路径", target: nil, action: nil)
+    private(set) var pastedPath: String?
     private let message = NSTextField(labelWithString: "支持 Finder 文件夹、绝对路径和 ~/ 路径")
 
-    init(panel: NSOpenPanel, worker: DispatchQueue, pasteboard: @escaping () -> NSPasteboard = { .general }) {
-        self.pasteboard = pasteboard
-        self.picker = panel
-        self.worker = worker
+    init(panel: NSOpenPanel) {
+        picker = panel
         super.init(frame: NSRect(x: 0, y: 0, width: 420, height: 34))
-        button.target = self
-        button.action = #selector(pasteDirectory)
+        let button = NSButton(title: "粘贴目录路径", target: self, action: #selector(pasteDirectory))
         message.font = .systemFont(ofSize: 12)
         message.textColor = .secondaryLabelColor
         message.lineBreakMode = .byTruncatingMiddle
@@ -129,24 +124,11 @@ final class DirectoryPasteView: NSStackView {
 
     @objc private func pasteDirectory() {
         do {
-            let path = try NativeActions.directoryPath(from: pasteboard())
-            button.isEnabled = false
-            message.textColor = .secondaryLabelColor
-            message.stringValue = "正在检查目录…"
-            worker.async { [weak self] in
-                let directory = try? Paths.directory(path)
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.button.isEnabled = true
-                    guard let directory else { self.reportError("目录不存在或无法访问。"); return }
-                    self.picker?.directoryURL = directory
-                    self.message.stringValue = "请确认上方目录后点击“复制到这里”。"
-                }
-            }
-        } catch { reportError(error.localizedDescription) }
-    }
-    private func reportError(_ text: String) {
-        message.textColor = .systemRed
-        message.stringValue = text
+            pastedPath = try NativeActions.directoryPath(from: .general)
+            picker?.cancel(nil)
+        } catch {
+            message.textColor = .systemRed
+            message.stringValue = error.localizedDescription
+        }
     }
 }

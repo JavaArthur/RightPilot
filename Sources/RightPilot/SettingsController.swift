@@ -13,10 +13,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
     var subtitle: String {
         switch self {
-        case .overview: return "Finder 中的日常操作，一处就绪。"
+        case .overview: return "在 Finder 中右键点按文件或空白处，选择 RightPilot。"
         case .menu: return "把常用操作放在手边，菜单随你的习惯调整。"
-        case .templates: return "从空白文档到固定格式，直接在当前目录创建。"
-        case .favorites: return "常去的地方，在右键菜单中一步打开。"
+        case .templates: return "勾选右键菜单中的文件类型，或添加自己的模板。"
+        case .favorites: return "从右键菜单打开目录，或直接把文件复制过去。"
         case .general: return "启动方式、默认应用与配置管理。"
         }
     }
@@ -44,7 +44,7 @@ final class SettingsController {
     func editTemplate(_ template: CustomTemplate? = nil, imported: Bool = false) {
         guard !model.readOnly else { return }
         if template == nil && model.configuration.customTemplates.count >= 30 { model.problem = "自定义模板已达到 30 个，请先移除不需要的模板。"; return }
-        let form = FormPanel(title: imported ? "导入文本模板" : (template == nil ? "添加文本模板" : "编辑文本模板"), message: "正文按 UTF-8 原样写入新文件，不执行脚本或替换变量。单个模板最多 64 KiB。正文中按回车换行，⌘回车保存。", fields: [FormField(label: "模板名称", value: template?.name ?? ""), FormField(label: "扩展名（不含点号）", value: template?.suffix ?? "txt"), FormField(label: "正文", value: template?.body ?? "", multiline: true)])
+        let form = FormPanel(title: imported ? "导入文本模板" : (template == nil ? "添加文本模板" : "编辑文本模板"), message: "UTF-8 文本，最多 64 KiB。正文中按回车换行，⌘回车保存。", fields: [FormField(label: "模板名称", value: template?.name ?? ""), FormField(label: "扩展名（不含点号）", value: template?.suffix ?? "txt"), FormField(label: "正文", value: template?.body ?? "", multiline: true)])
         form.onSubmit = { [weak self] values, done in
             guard let self else { return }
             let value = CustomTemplate(id: template?.id ?? UUID(), name: values[0].trimmingCharacters(in: .whitespacesAndNewlines), suffix: values[1].trimmingCharacters(in: .whitespacesAndNewlines), body: values[2], enabled: template?.enabled ?? true)

@@ -65,6 +65,12 @@ check("all nonseparator menu items have icons") {
     return inspect(menu)
 }
 check("all menu symbols resolve on this OS") { MenuIcon.allCases.allSatisfy { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) != nil } }
+check("status item and Finder toolbar have a drawable template image") {
+    let image = PilotArtwork.statusIcon
+    guard image.isTemplate, let data = image.tiffRepresentation,
+          let bitmap = NSBitmapImageRep(data: data) else { return false }
+    return bitmap.colorAt(x: bitmap.pixelsWide * 2 / 3, y: bitmap.pixelsHigh / 3)?.alphaComponent ?? 0 > 0
+}
 check("selected brand asset decodes with alpha and renders compact size") {
     let source = URL(fileURLWithPath: "Resources/AppIcon.png")
     guard let data = try? Data(contentsOf: source), let bitmap = NSBitmapImageRep(data: data) else { return false }
@@ -309,6 +315,34 @@ check("application packages target their parent without offering contents operat
     let entries = MenuPolicy.entries(context: context, configuration: Configuration())
     return context.directory == app.deletingLastPathComponent().path && context.files.isEmpty
         && !entries.flatMap(\.children).contains { $0.action?.action == .hideContents || $0.action?.action == .sha256 }
+}
+check("all context actions survive native menu rendering and URL delivery") {
+    var configuration = Configuration.initial(home: directory)
+    configuration.customTemplates = [CustomTemplate(id: UUID(), name: "会议", suffix: "md", body: "## 会议", enabled: true)]
+    let source = directory.appendingPathComponent("中文 📝.png")
+    let contexts = [context, MenuContext(target: directory, selected: [source], background: false) { _ in false }]
+    var actions = Set<Action>()
+    var tags = Set<Int>()
+    func inspect(_ menu: NSMenu) throws -> Bool {
+        for item in menu.items where !item.isSeparatorItem {
+            guard item.isEnabled, item.image?.isTemplate == true else { return false }
+            if let children = item.submenu {
+                if try !inspect(children) { return false }
+            } else {
+                guard tags.insert(item.tag).inserted, item.target === target,
+                      let request = registry.request(for: item.tag),
+                      try ActionRequest.decode(request.url()) == request else { return false }
+                actions.insert(request.action)
+            }
+        }
+        return true
+    }
+    for context in contexts {
+        let entries = MenuPolicy.entries(context: context, configuration: configuration, editors: [.textEdit])
+        let native = MenuRenderer.make(entries, target: target, selector: #selector(Target.run(_:)), registry: registry)
+        guard try inspect(native) else { return false }
+    }
+    return actions == Set(Action.allCases)
 }
 board.releaseGlobally()
 do { try FileManager.default.removeItem(at: directory) }

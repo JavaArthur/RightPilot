@@ -33,7 +33,7 @@ final class RightPilotFinder: FIFinderSync {
     }
     override var toolbarItemName: String { "RightPilot" }
     override var toolbarItemToolTip: String { "新建文件、复制路径和常用目录" }
-    override var toolbarItemImage: NSImage { NSImage(systemSymbolName: "cursorarrow.and.square.on.square.dashed", accessibilityDescription: "RightPilot") ?? NSImage() }
+    override var toolbarItemImage: NSImage { PilotArtwork.statusIcon }
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         let controller = FIFinderSyncController.default()
         let context = MenuRenderer.context(target: controller.targetedURL(), selected: controller.selectedItemURLs() ?? [], background: menuKind == .contextualMenuForContainer)

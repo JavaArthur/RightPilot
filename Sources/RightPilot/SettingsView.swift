@@ -9,10 +9,11 @@ struct SettingsView: View {
     @ObservedObject var tasks: OperationCoordinator
     let controller: SettingsController
     let chooseDirectory: () -> Void
+    let chooseFiles: () -> Void
     let showTasks: () -> Void
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 194)
+            sidebar.frame(width: 188)
             Divider()
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -22,16 +23,16 @@ struct SettingsView: View {
                     }
                     Spacer()
                     if model.pendingSaves > 0 { ProgressView().controlSize(.small); Text("正在保存").font(.caption).foregroundStyle(.secondary) }
-                }.padding(28)
-                Divider()
+                }.padding(.horizontal, 26).padding(.vertical, 21)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         if !state.search.isEmpty { searchResults }
                         else {
                             switch state.page { case .overview: overview; case .menu: menu; case .templates: templates; case .favorites: favorites; case .general: general }
                         }
-                    }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(.horizontal, 26).padding(.bottom, 24).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .id(state.search.isEmpty ? state.page.rawValue : "search")
                 if let error = model.configurationError { banner(error, persistent: true) }
                 if let problem = model.problem { banner(problem, persistent: false) }
             }.background(Color(nsColor: .windowBackgroundColor))
@@ -39,14 +40,14 @@ struct SettingsView: View {
         .onAppear { model.refreshStatus(); model.checkFavorites() }
     }
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 10) {
-                Image(nsImage: PilotArtwork.brand(size: 36)).accessibilityHidden(true)
+                Image(nsImage: PilotArtwork.brand(size: 44)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("RightPilot").font(.system(size: 16, weight: .semibold))
-                    Text("Finder 效率工具").font(.caption).foregroundStyle(.secondary)
+                    Text("Finder 右键工具").font(.caption).foregroundStyle(.secondary)
                 }
-            }.padding(.top, 24)
+            }.padding(.top, 19)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("搜索设置", text: $state.search).textFieldStyle(.plain).accessibilityLabel("搜索设置")
@@ -58,9 +59,9 @@ struct SettingsView: View {
                         HStack(spacing: 10) { Image(systemName: page.symbol).frame(width: 20); Text(page.rawValue); Spacer() }
                             .font(.system(size: 13, weight: state.page == page ? .medium : .regular))
                             .padding(.horizontal, 10).padding(.vertical, 10)
-                            .foregroundStyle(state.page == page ? Color.accentColor : Color.primary)
-                            .background(state.page == page ? Color.accentColor.opacity(0.12) : Color.clear).cornerRadius(7)
-                    }.buttonStyle(.plain).keyboardShortcut(page.shortcut, modifiers: .command).accessibilityAddTraits(state.page == page ? .isSelected : [])
+                            .foregroundStyle(state.page == page && state.search.isEmpty ? Color.white : Color.primary)
+                            .background(state.page == page && state.search.isEmpty ? Color.accentColor : Color.clear).cornerRadius(7)
+                    }.buttonStyle(.plain).keyboardShortcut(page.shortcut, modifiers: .command).accessibilityAddTraits(state.page == page && state.search.isEmpty ? .isSelected : [])
                 }
             }
             Spacer()
@@ -72,37 +73,59 @@ struct SettingsView: View {
                 Circle().fill(model.extensionEnabled ? Color.green : Color.orange).frame(width: 6, height: 6)
                 Text(model.extensionEnabled ? "Finder 扩展已启用" : "Finder 扩展未启用").font(.caption).foregroundStyle(.secondary)
             }
-            Text("版本 \(model.version)").font(.caption2).foregroundStyle(.tertiary).padding(.bottom, 16)
-        }.padding(.horizontal, 16).background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+            Text("RightPilot  \(model.version)").font(.caption).foregroundStyle(.secondary).padding(.bottom, 16)
+        }.padding(.horizontal, 13).background(.regularMaterial)
     }
     private var overview: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .top, spacing: 16) {
-                Image(systemName: model.extensionEnabled ? "checkmark.circle.fill" : "puzzlepiece.extension")
-                    .font(.system(size: 30)).foregroundStyle(model.extensionEnabled ? Color.green : Color.accentColor)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(model.extensionEnabled ? "准备就绪" : "先启用 Finder 扩展").font(.title2.weight(.semibold))
-                    Text(model.extensionEnabled ? "在文件、文件夹或空白处右键，打开 RightPilot。" : "在系统设置中启用 RightPilot，然后打开一个 Finder 窗口。").foregroundStyle(.secondary)
-                    HStack { Button("打开扩展设置") { FIFinderSyncController.showExtensionManagementInterface() }; Button("刷新并同步") { model.refreshStatus(); model.broadcast() } }
+        let ready = model.extensionEnabled && model.lastSync != nil && !model.readOnly
+        let count = model.configuration.templates.count + model.configuration.customTemplates.filter(\.enabled).count
+        return VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 14) {
+                Image(systemName: ready ? "checkmark.circle.fill" : "puzzlepiece.extension.fill")
+                    .font(.system(size: 31, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(ready ? Color.green : Color.accentColor)
+                    .frame(width: 54, height: 54)
+                    .background(.background.opacity(0.75), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(!model.extensionEnabled ? "开启 Finder 扩展" : (ready ? "Finder 菜单已就绪" : "检查菜单同步"))
+                        .font(.title3.weight(.semibold))
+                    HStack(spacing: 6) {
+                        if ready, let date = model.lastSync {
+                            Text("上次同步于 \(date.formatted(date: .omitted, time: .standard))")
+                        } else {
+                            Text(model.extensionEnabled ? model.syncState : "在系统设置中允许 RightPilot 扩展")
+                        }
+                    }.font(.callout).foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 4)
+                if model.extensionEnabled {
+                    Button { model.refreshStatus(); model.broadcast() } label: {
+                        Label("重新同步", systemImage: "arrow.clockwise")
+                    }.disabled(model.loading || model.pendingSaves > 0)
+                } else {
+                    Button("打开扩展设置") { FIFinderSyncController.showExtensionManagementInterface() }
+                        .buttonStyle(.borderedProminent)
+                }
+            }.padding(14).background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+            SettingsGroup("自定义 Finder") {
+                actionRow("右键菜单", detail: "已开启 \(model.configuration.enabled.count) 项功能 · 调整顺序和显示范围", symbol: "cursorarrow.click.2") { state.page = .menu }
+                Divider()
+                actionRow("新建模板", detail: "\(count) 个已选模板 · 管理文档和代码格式", symbol: "doc.badge.plus") { state.page = .templates }
+                Divider()
+                actionRow("常用目录", detail: "\(model.configuration.favorites.count) 个目录 · 快速打开或复制到指定位置", symbol: "folder") { state.page = .favorites }
+            }
+            HStack(spacing: 12) {
+                Text("试用菜单").font(.callout).foregroundStyle(.secondary)
+                Button(action: chooseDirectory) { Label("选择目录…", systemImage: "folder") }
+                Button(action: chooseFiles) { Label("选择文件…", systemImage: "doc") }
                 Spacer()
-            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(Color.accentColor.opacity(0.045)).cornerRadius(12)
-            SettingsGroup("运行状态") {
-                statusRow("Finder 扩展", value: model.extensionEnabled ? "已启用" : "未启用", good: model.extensionEnabled)
-                Divider()
-                statusRow("菜单设置", value: model.syncState, good: model.lastSync != nil)
-                if let date = model.lastSync { Text("当前设置同步于 \(date.formatted(date: .omitted, time: .standard))").font(.caption).foregroundStyle(.secondary) }
-                Divider()
-                statusRow("配置文件", value: model.loading ? "正在读取" : (model.readOnly ? "只读 · 需要处理" : "正常"), good: !model.readOnly)
+                if model.extensionEnabled {
+                    Button("扩展设置…") { FIFinderSyncController.showExtensionManagementInterface() }
+                        .buttonStyle(.link)
+                }
             }
-            SettingsGroup("开始使用") {
-                actionRow("选择目录进行操作", detail: "通过系统目录选择器打开 RightPilot 操作菜单。", symbol: "folder.badge.gearshape", action: chooseDirectory)
-                Divider()
-                actionRow("整理你的右键菜单", detail: "选择常用操作，并预览不同文件场景。", symbol: "cursorarrow.click.2") { state.page = .menu }
-                Divider()
-                actionRow("创建自己的文本模板", detail: "会议记录、项目说明、配置文件，都可从模板开始。", symbol: "doc.badge.plus") { state.page = .templates }
-            }
-            HStack(spacing: 8) { Image(systemName: "lock.shield"); Text("所有操作在本机完成。新建和转换始终保留已有文件。") }.font(.caption).foregroundStyle(.secondary)
         }
     }
     private var menu: some View {
@@ -116,7 +139,7 @@ struct SettingsView: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 12) {
                 Text("菜单预览").font(.headline)
-                Picker("场景", selection: $state.preview) { ForEach(["文件", "文件夹", "图片", "空白处"], id: \.self) { Text($0) } }.labelsHidden().accessibilityLabel("菜单预览场景")
+                Picker("场景", selection: $state.preview) { ForEach(["文件", "文件夹", "图片", "空白处"], id: \.self) { Text($0) } }.labelsHidden().pickerStyle(.segmented).accessibilityLabel("菜单预览场景")
                 VStack(alignment: .leading, spacing: 0) {
                     HStack { Image(nsImage: PilotArtwork.brand(size: 16)); Text("RightPilot").fontWeight(.medium); Spacer() }.padding(10)
                     Divider()
@@ -153,24 +176,8 @@ struct SettingsView: View {
     }
     private var templates: some View {
         VStack(alignment: .leading, spacing: 22) {
-            SettingsGroup("内置模板") {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 14) {
-                    ForEach(Template.allCases, id: \.self) { type in
-                        Toggle(isOn: Binding(get: { model.configuration.templates.contains(type) }, set: { yes in model.change { if yes { $0.templates.insert(type) } else { $0.templates.remove(type) } } })) {
-                            VStack(alignment: .leading, spacing: 2) { Text(type.title); Text(type.suffix.isEmpty ? "任意文件名" : ".\(type.suffix)").font(.caption).foregroundStyle(.secondary) }
-                        }
-                    }
-                }.disabled(model.readOnly)
-            }
-            HStack {
-                VStack(alignment: .leading, spacing: 4) { Text("自定义文本模板").font(.headline); Text("\(model.configuration.customTemplates.count) / 30 个 · 按列表顺序显示在新建菜单中").font(.caption).foregroundStyle(.secondary) }
-                Spacer()
-                Button("导入…", action: controller.importTemplate).disabled(model.readOnly || model.configuration.customTemplates.count >= 30)
-                Button { controller.editTemplate() } label: { Label("添加模板", systemImage: "plus") }.disabled(model.readOnly || model.configuration.customTemplates.count >= 30)
-            }
-            if model.configuration.customTemplates.isEmpty {
-                EmptyState(symbol: "doc.text", title: "把常用格式存为模板", detail: "添加一份正文，下次在 Finder 当前目录直接创建。") { controller.editTemplate() }.disabled(model.readOnly)
-            } else {
+            templateControls
+            if !model.configuration.customTemplates.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(model.configuration.customTemplates.enumerated()), id: \.element.id) { index, template in
                         HStack(spacing: 12) {
@@ -187,9 +194,28 @@ struct SettingsView: View {
                     }
                 }.background(Color(nsColor: .controlBackgroundColor)).cornerRadius(10).disabled(model.readOnly)
             }
+            ForEach([false, true], id: \.self) { developer in
+                SettingsGroup(developer ? "代码与配置" : "常用文档") {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 14) {
+                        ForEach(Template.allCases.filter { $0.isDeveloper == developer }, id: \.self) { type in
+                            Toggle(isOn: Binding(get: { model.configuration.templates.contains(type) }, set: { yes in model.change { if yes { $0.templates.insert(type) } else { $0.templates.remove(type) } } })) {
+                                HStack { Text(type.title); Spacer(); Text(type.suffix.isEmpty ? "" : ".\(type.suffix)").font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary) }.padding(.trailing, 8)
+                            }
+                        }
+                    }.disabled(model.readOnly)
+                }
+            }
             if !model.configuration.enabled.contains(.newFile) {
                 Label("“新建文件”菜单已关闭。可在右键菜单设置中启用。", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
             }
+        }
+    }
+    private var templateControls: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) { Text("自定义模板").font(.headline); Text("\(model.configuration.customTemplates.count) / 30 个 · UTF-8 文本").font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            Button("导入…", action: controller.importTemplate).disabled(model.readOnly || model.configuration.customTemplates.count >= 30)
+            Button { controller.editTemplate() } label: { Label("添加模板", systemImage: "plus") }.buttonStyle(.borderedProminent).disabled(model.readOnly || model.configuration.customTemplates.count >= 30)
         }
     }
     private var filteredFavorites: [Favorite] { model.configuration.favorites.filter { state.favoriteSearch.isEmpty || ($0.name + $0.path).localizedCaseInsensitiveContains(state.favoriteSearch) } }
@@ -261,6 +287,7 @@ struct SettingsView: View {
                 Text("打开目录时不执行脚本。编辑器菜单会识别 VS Code、Cursor、Zed、Sublime Text、BBEdit 和文本编辑。").font(.caption).foregroundStyle(.secondary)
             }
             SettingsGroup("配置与维护") {
+                statusRow("配置文件", value: model.loading ? "正在读取" : (model.readOnly ? "只读" : "正常"), good: !model.readOnly)
                 Text(model.configURL.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 HStack { Button("在 Finder 中显示", action: model.revealConfiguration); Button("重新读取配置", action: model.reload).disabled(model.pendingSaves > 0 || model.loading) }
                 Divider()
@@ -290,7 +317,7 @@ struct SettingsView: View {
         HStack { Text(title); Spacer(); Image(systemName: good ? "checkmark.circle.fill" : "clock").foregroundStyle(good ? Color.green : Color.orange); Text(value).foregroundStyle(.secondary).font(.callout) }
     }
     private func actionRow(_ title: String, detail: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { HStack(spacing: 12) { Image(systemName: symbol).font(.title3).foregroundStyle(Color.accentColor).frame(width: 26); VStack(alignment: .leading, spacing: 5) { Text(title).fontWeight(.medium); Text(detail).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary) }.padding(.vertical, 3) }.buttonStyle(.plain)
+        Button(action: action) { HStack(spacing: 12) { Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(Color.accentColor).frame(width: 34, height: 34).background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 9)); VStack(alignment: .leading, spacing: 5) { Text(title).fontWeight(.medium); Text(detail).font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary) }.padding(.vertical, 4).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
     private func banner(_ text: String, persistent: Bool) -> some View {
         HStack(alignment: .top) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange); Text(text).font(.callout).textSelection(.enabled); Spacer(); if persistent { Button("重新读取", action: model.reload).disabled(model.pendingSaves > 0 || model.loading) } else { Button("关闭") { model.problem = nil } } }.padding(14).background(Color.orange.opacity(0.08))
@@ -300,7 +327,7 @@ struct SettingsGroup<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
     init(_ title: String, @ViewBuilder content: @escaping () -> Content) { self.title = title; self.content = content }
-    var body: some View { VStack(alignment: .leading, spacing: 12) { Text(title).font(.headline); VStack(alignment: .leading, spacing: 14, content: content).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Color(nsColor: .controlBackgroundColor)).cornerRadius(10) } }
+    var body: some View { VStack(alignment: .leading, spacing: 12) { Text(title).font(.headline); VStack(alignment: .leading, spacing: 14, content: content).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.07))) } }
 }
 struct EmptyState: View {
     var symbol: String; var title: String; var detail: String; var button = "添加模板"; var action: () -> Void

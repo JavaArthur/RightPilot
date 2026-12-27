@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ notification: Notification) {
         installApplicationMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "cursorarrow.and.square.on.square.dashed", accessibilityDescription: "RightPilot")
+        statusItem.button?.image = PilotArtwork.statusIcon
         let menu = NSMenu(); menu.delegate = self; statusItem.menu = menu
         dialogs.owner = { [weak self] in self?.settingsWindow?.isVisible == true ? self?.settingsWindow : nil }
         tasks.handler = { [weak self] in self?.perform($0) }
@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             window.minSize = NSSize(width: 800, height: 582)
             let frameName = CommandLine.arguments.contains("--config") ? "RightPilot.Verification.Settings" : "RightPilot.Settings.v1.2"
             window.setFrameAutosaveName(frameName)
-            window.contentView = NSHostingView(rootView: SettingsView(model: model, state: state, tasks: tasks, controller: settingsController, chooseDirectory: { [weak self] in self?.chooseDirectory() }, showTasks: { [weak self] in self?.showTasks() }))
+            window.contentView = NSHostingView(rootView: SettingsView(model: model, state: state, tasks: tasks, controller: settingsController, chooseDirectory: { [weak self] in self?.chooseDirectory() }, chooseFiles: { [weak self] in self?.chooseFiles() }, showTasks: { [weak self] in self?.showTasks() }))
             if CommandLine.arguments.contains("--config") && CommandLine.arguments.contains("--verify-lifecycle") { print("verification: settings created"); fflush(stdout) }
             if CommandLine.arguments.contains("--config") && CommandLine.arguments.contains("--compact") { window.setContentSize(NSSize(width: 800, height: 560)); window.center() }
             else if !window.setFrameUsingName(frameName) { window.center() }; settingsWindow = window
@@ -229,12 +229,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .copyTo:
                 let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
                 panel.prompt = "复制到这里"; panel.message = "复制 \(request.paths.count) 个项目，同名项会跳过，原件保持不变。"
-                panel.accessoryView = DirectoryPasteView(panel: panel, worker: tasks.worker)
+                let paste = DirectoryPasteView(panel: panel)
+                panel.accessoryView = paste
                 panel.isAccessoryViewDisclosed = true
                 NSApp.activate(ignoringOtherApps: true)
                 panel.begin { response in
-                    guard response == .OK, let destination = panel.url else { self.tasks.finish(); return }
-                    self.copy(request.paths, to: destination)
+                    if let path = paste.pastedPath {
+                        self.tasks.worker.async {
+                            let result = Result { try Paths.directory(path) }
+                            DispatchQueue.main.async {
+                                switch result {
+                                case .failure(let error): self.tasks.fail(error)
+                                case .success(let destination):
+                                    self.dialogs.confirm("复制 \(request.paths.count) 项到“\(destination.lastPathComponent)”？",
+                                                         message: destination.path + "\n\n同名项会跳过，原件保持不变。", accept: "复制到这里") { yes in
+                                        if yes { self.copy(request.paths, to: destination) }
+                                        else { self.tasks.finish() }
+                                    }
+                                }
+                            }
+                        }
+                    } else if response == .OK, let destination = panel.url {
+                        self.copy(request.paths, to: destination)
+                    } else { self.tasks.finish() }
                 }
             case .copyFavorite:
                 guard let folder = model.configuration.favorites.first(where: { $0.id == request.favoriteID }) else {

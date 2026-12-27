@@ -96,6 +96,13 @@ check("undo cannot replay a title edit over the suffix", (sheet.firstResponder a
 sheet.firstResponder?.keyDown(with: event(sheet, "\t", 48))
 private let body = sheet.firstResponder as! NSTextView
 check("Tab enters the multiline editor with undo enabled", !body.isFieldEditor && body.allowsUndo)
+check("Shift-Tab returns from the template body to its suffix", sheet.performKeyEquivalent(with: event(sheet, "\t", 48, .shift)) && (sheet.firstResponder as? NSTextView)?.string == "txt")
+check("Tab navigates back to the body in an attached panel", sheet.performKeyEquivalent(with: event(sheet, "\t", 48)) && sheet.firstResponder === body)
+body.keyDown(with: event(sheet, "\u{19}", 48, .shift))
+check("direct backtab in a text view focuses the suffix without changing the body",
+      (sheet.firstResponder as? NSTextView)?.string == "txt" && body.string == "Hello")
+sheet.firstResponder?.keyDown(with: event(sheet, "\t", 48))
+check("returning from the suffix restores the multiline editor", sheet.firstResponder === body)
 body.selectAll(nil)
 put("正文 📝\n第二行")
 check("multiline paste after two Tabs preserves line breaks", body.readSelection(from: board) && body.string == "正文 📝\n第二行")

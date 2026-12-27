@@ -30,24 +30,43 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         super.init()
         panel.title = title; panel.isReleasedWhenClosed = false; panel.delegate = self
         panel.hidesOnDeactivate = false
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         editor.isFieldEditor = true; editor.isRichText = false
+        editor.onPasteError = { [weak self] message in
+            self?.errorLabel.stringValue = message
+            self?.suggestionButton.isHidden = true
+        }
         let content = NSView(); panel.contentView = content
-        let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 12
+        let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24), stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24), stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 24), stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24)])
-        let heading = NSTextField(labelWithString: title); heading.font = .systemFont(ofSize: 20, weight: .semibold); stack.addArrangedSubview(heading)
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .systemFont(ofSize: 18, weight: .semibold)
+        let filename = definitions.first?.acceptsFileNames == true
+        let symbol = filename ? (title.contains("文件夹") ? "folder.badge.plus" : "doc.badge.plus") : (definitions.isEmpty ? "exclamationmark.circle" : "square.and.pencil")
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 20, weight: .medium)
+        icon.contentTintColor = definitions.isEmpty ? .systemOrange : .controlAccentColor
+        let header = NSStackView(views: [icon, heading])
+        header.spacing = 9
+        stack.addArrangedSubview(header)
         let description = NSTextField(wrappingLabelWithString: message); description.textColor = .secondaryLabelColor; description.font = .systemFont(ofSize: 12); stack.addArrangedSubview(description)
         description.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         description.isSelectable = true
-        description.maximumNumberOfLines = 5
+        description.maximumNumberOfLines = filename ? 1 : 5
         description.lineBreakMode = .byTruncatingMiddle
         description.toolTip = message
         for (index, definition) in definitions.enumerated() {
-            let label = NSTextField(labelWithString: definition.label); label.font = .systemFont(ofSize: 12, weight: .medium); stack.addArrangedSubview(label)
+            if !filename {
+                let label = NSTextField(labelWithString: definition.label)
+                label.font = .systemFont(ofSize: 12, weight: .medium)
+                stack.addArrangedSubview(label)
+            }
             let field = NSTextField(string: definition.value); fields.append(field)
             if definition.multiline {
                 let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
-                let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 180)); text.string = definition.value
+                let text = TemplateBodyView(frame: NSRect(x: 0, y: 0, width: 480, height: 180)); text.string = definition.value
                 text.isRichText = false; configureEditor(text)
                 text.font = .monospacedSystemFont(ofSize: 12, weight: .regular); text.textContainerInset = NSSize(width: 8, height: 8)
                 text.autoresizingMask = [.width]; text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true
@@ -55,8 +74,18 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 stack.addArrangedSubview(scroll); scroll.heightAnchor.constraint(equalToConstant: 180).isActive = true; scroll.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             } else {
                 field.delegate = self; field.usesSingleLineMode = true
+                field.bezelStyle = .roundedBezel
+                field.controlSize = filename ? .large : .regular
+                field.font = .systemFont(ofSize: filename ? 15 : 13)
                 field.setAccessibilityLabel(definition.label); stack.addArrangedSubview(field)
                 field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                if filename {
+                    let hint = NSTextField(wrappingLabelWithString: definition.label)
+                    hint.textColor = .secondaryLabelColor
+                    hint.font = .systemFont(ofSize: 12)
+                    stack.addArrangedSubview(hint)
+                    hint.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                }
             }
         }
         errorLabel.textColor = .systemRed; errorLabel.font = .systemFont(ofSize: 12); errorLabel.setAccessibilityLabel("错误提示"); stack.addArrangedSubview(errorLabel)
@@ -66,6 +95,8 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         if definitions.count == 1, definitions[0].acceptsFileNames {
             editor.acceptsFileNames = true
             let paste = NSButton(title: "粘贴名称", target: self, action: #selector(pasteName))
+            paste.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
+            paste.imagePosition = .imageLeading
             paste.toolTip = "粘贴文本或 Finder 中复制的单个项目的名称（⌘V）"
             buttons.addArrangedSubview(paste)
         }
@@ -75,7 +106,26 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         panel.submitButton = submitButton; panel.cancelButton = cancelButton
         panel.initialFirstResponder = textViews[0] ?? fields.first
         buttons.addArrangedSubview(cancelButton); buttons.addArrangedSubview(submitButton); stack.addArrangedSubview(buttons); buttons.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        panel.setContentSize(NSSize(width: 540, height: CGFloat(180 + definitions.count * 58 + (textViews.isEmpty ? 0 : 160))))
+        panel.setContentSize(NSSize(width: 540, height: CGFloat(182 + definitions.count * 60 + (textViews.isEmpty ? 0 : 160))))
+        panel.moveBetweenFields = { [weak self] backwards in self?.moveBetweenFields(backwards: backwards) ?? false }
+    }
+
+    private func moveBetweenFields(backwards: Bool) -> Bool {
+        guard fields.count > 1, let active = panel.firstResponder as? NSTextView,
+              let current = fields.indices.first(where: { fields[$0].currentEditor() === active || textViews[$0] === active }) else { return false }
+        let next = current + (backwards ? -1 : 1)
+        guard fields.indices.contains(next) else { return false }
+        if let body = textViews[next] { return panel.makeFirstResponder(body) }
+        guard panel.makeFirstResponder(fields[next]) else { return false }
+        fields[next].selectText(nil)
+        return true
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
+        if selector == #selector(NSResponder.insertTab(_:)) { return moveBetweenFields(backwards: false) }
+        if selector == #selector(NSResponder.insertBacktab(_:)) { return moveBetweenFields(backwards: true) }
+        return false
     }
     func present(owner: NSWindow?, selectStem: Bool = false) {
         NSApp.activate(ignoringOtherApps: true)

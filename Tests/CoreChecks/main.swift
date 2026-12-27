@@ -499,7 +499,7 @@ check("directory copies retain children and symlinks are not followed") {
     return try copy.lastPathComponent == "v1.0 副本"
         && Data(contentsOf: copy.appendingPathComponent("README")) == Data("notes".utf8)
         && FileOperations.details(link.path).contains("符号链接")
-        && FileOperations.details(copy.appendingPathComponent("README").path).contains("5 字节")
+        && FileOperations.details(copy.appendingPathComponent("README").path).hasPrefix("普通文件 · 5 字节 · 权限 ")
         && rejects { _ = try FileOperations.duplicate(link.path) }
 }
 check("Finder requests focus for form actions and keeps it for clipboard-only actions") {

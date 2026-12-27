@@ -2,13 +2,26 @@ import AppKit
 
 final class FormFieldEditor: NSTextView {
     var editingFilename = false
+    var acceptsFileNames = false
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        acceptsFileNames ? [.fileURL] + super.readablePasteboardTypes : super.readablePasteboardTypes
+    }
 
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        // AppKit may negotiate the legacy string UTI for a plain field editor.
-        guard let input = board.string(forType: .string) else {
+        let value: String
+        if acceptsFileNames, board.availableType(from: [.fileURL]) != nil {
+            // Finder publishes both the file URL and a display string. Use just
+            // the name, never a full path or the contents of the file.
+            guard board.pasteboardItems?.count == 1,
+                  let raw = board.string(forType: .fileURL), let url = URL(string: raw),
+                  url.isFileURL, url.lastPathComponent != "/" else { return false }
+            value = url.lastPathComponent
+        } else if let input = board.string(forType: .string) {
+            value = input.trimmingCharacters(in: .newlines)
+        } else {
             return super.readSelection(from: board, type: type)
         }
-        let value = input.trimmingCharacters(in: .newlines)
         guard !value.isEmpty else { return false }
         var range = selectedRange()
         let name = string as NSString

@@ -86,7 +86,6 @@ private let sheet = template.panel
 private var saved = [String]()
 template.onSubmit = { values, done in saved = values; done(.success(())) }
 template.focusFirstField(selectStem: false)
-sheet.recalculateKeyViewLoop()
 put("新名称")
 let titleEditor = sheet.firstResponder as! NSTextView
 check("template name accepts plain text paste", titleEditor.readSelection(from: board) && titleEditor.string == "新名称")
@@ -97,11 +96,14 @@ check("undo cannot replay a title edit over the suffix", (sheet.firstResponder a
 sheet.firstResponder?.keyDown(with: event(sheet, "\t", 48))
 private let body = sheet.firstResponder as! NSTextView
 check("Tab enters the multiline editor with undo enabled", !body.isFieldEditor && body.allowsUndo)
-body.setSelectedRange(NSRange(location: 5, length: 0))
+body.selectAll(nil)
+put("正文 📝\n第二行")
+check("multiline paste after two Tabs preserves line breaks", body.readSelection(from: board) && body.string == "正文 📝\n第二行")
+body.setSelectedRange(NSRange(location: (body.string as NSString).length, length: 0))
 private let enter = event(sheet, "\r", 36)
 if !sheet.performKeyEquivalent(with: enter) { body.keyDown(with: enter) }
-check("Return inserts a newline instead of submitting", saved.isEmpty && body.string == "Hello\n")
-check("Command-Return submits the entire template", sheet.performKeyEquivalent(with: event(sheet, "\r", 36, .command)) && saved == ["新名称", "txt", "Hello\n"])
+check("Return inserts a newline instead of submitting", saved.isEmpty && body.string == "正文 📝\n第二行\n")
+check("Command-Return submits the entire template", sheet.performKeyEquivalent(with: event(sheet, "\r", 36, .command)) && saved == ["新名称", "txt", "正文 📝\n第二行\n"])
 private let attached = FormPanel(title: "新建文档", message: "测试", fields: [filename])
 private var confirmed = false
 attached.onSubmit = { values, done in confirmed = values == [filename.value]; done(.success(())) }
@@ -110,5 +112,33 @@ attached.focusFirstField(selectStem: true)
 attached.panel.submitButton?.keyEquivalent = ""
 check("Return submits when the default button lookup is unavailable",
       attached.panel.performKeyEquivalent(with: event(attached.panel, "\r", 36)) && confirmed)
+private let fromFinder = FormPanel(title: "新建", message: "", fields: [
+    FormField(label: "名称", value: "未命名.txt", acceptsFileNames: true)
+], namePasteboard: { board })
+fromFinder.focusFirstField(selectStem: true)
+private let finderEditor = fromFinder.panel.firstResponder as! FormFieldEditor
+private let copied = URL(fileURLWithPath: "/tmp/中文 📝.txt")
+board.clearContents()
+precondition(board.writeObjects([copied as NSURL]))
+check("Finder URL paste takes the last component without reading a file",
+      finderEditor.readSelection(from: board) && finderEditor.string == "中文 📝.txt")
+check("pasting a Finder name can be undone", finderEditor.undoManager?.canUndo == true)
+finderEditor.undoManager?.undo()
+check("undo restores the name and its original extension", finderEditor.string == "未命名.txt")
+board.clearContents()
+precondition(board.writeObjects([copied as NSURL, URL(fileURLWithPath: "/tmp/2.txt") as NSURL]))
+check("multiple Finder items never silently choose the first name",
+      !finderEditor.readSelection(from: board) && finderEditor.string == "未命名.txt")
+check("explicit paste is available on creation panels only",
+      descendants(fromFinder.panel.contentView!).contains { ($0 as? NSButton)?.title == "粘贴名称" }
+      && !descendants(sheet.contentView!).contains { ($0 as? NSButton)?.title == "粘贴名称" })
+private let pasteButton = descendants(fromFinder.panel.contentView!).compactMap { $0 as? NSButton }.first { $0.title == "粘贴名称" }!
+pasteButton.performClick(nil)
+check("explicit paste rejects ambiguous selections with feedback",
+      descendants(fromFinder.panel.contentView!).contains { ($0 as? NSTextField)?.stringValue.contains("请先复制") == true })
+put("粘贴 📝.txt\n")
+fromFinder.focusFirstField(selectStem: true)
+pasteButton.performClick(nil)
+check("paste button replaces the selected stem exactly once", finderEditor.string == "粘贴 📝.txt")
 board.releaseGlobally()
 print("Editing checks: \(passed) passed, 0 failed (AppKit in-process, private pasteboard)")

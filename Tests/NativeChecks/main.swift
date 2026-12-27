@@ -16,6 +16,32 @@ let board = NSPasteboard(name: NSPasteboard.Name("RightPilot-checks-" + UUID().u
 check("native clipboard writes exact unicode text") { try NativeActions.copy([directory.path + "/中文 ' $.txt"], as: .path, to: board); return board.string(forType: .string) == directory.path + "/中文 ' $.txt" }
 check("native shell clipboard writes quoted arguments") { try NativeActions.copy(["/a'b", "/c d"], as: .shell, to: board); return board.string(forType: .string) == "'/a'\\''b' '/c d'" }
 check("native file URL clipboard") { try NativeActions.copy([directory.path], as: .fileURL, to: board); guard let text = board.string(forType: .string), let url = URL(string: text) else { return false }; return url.isFileURL && url.path == directory.path }
+check("destination from Finder folder URL") {
+    board.clearContents()
+    return try board.writeObjects([directory as NSURL]) && NativeActions.directoryPath(from: board) == directory.path
+}
+check("destination from a copied file link") {
+    try NativeActions.copy([directory.path + "/有 空格"], as: .fileURL, to: board)
+    return try NativeActions.directoryPath(from: board) == directory.path + "/有 空格"
+}
+check("destination accepts absolute paths and home shorthand") {
+    board.clearContents()
+    board.setString("/tmp/目录 A\n", forType: .string)
+    guard try NativeActions.directoryPath(from: board) == "/tmp/目录 A" else { return false }
+    board.clearContents()
+    board.setString("~/Desktop", forType: .string)
+    return try NativeActions.directoryPath(from: board) == NSHomeDirectory() + "/Desktop"
+}
+check("destination rejects multiple paths, remote hosts and relative paths") {
+    for value in ["/a\n/b", "file://remote/data", "https://example.org", "abc", "../foo", "/tmp/../var"] {
+        board.clearContents()
+        board.setString(value, forType: .string)
+        if (try? NativeActions.directoryPath(from: board)) != nil { return false }
+    }
+    board.clearContents()
+    board.writeObjects([directory as NSURL, directory.appendingPathComponent("b") as NSURL])
+    return (try? NativeActions.directoryPath(from: board)) == nil
+}
 let context = MenuContext(target: directory, selected: [], background: true) { _ in true }
 let menu = MenuRenderer.make(MenuPolicy.entries(context: context, configuration: Configuration()), target: target, selector: #selector(Target.run(_:)), registry: registry)
 check("native menu renders every enabled template exactly once") {

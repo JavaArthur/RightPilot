@@ -87,8 +87,9 @@ public enum FileOperations {
         case S_IFDIR: kind = "文件夹"
         case S_IFLNK: kind = "符号链接"
         case S_IFREG:
+            let exact = "\(info.st_size) 字节"
             let size = ByteCountFormatter.string(fromByteCount: info.st_size, countStyle: .file)
-            kind = "普通文件 · \(size)（\(info.st_size) 字节）"
+            kind = "普通文件 · " + (info.st_size < 1000 ? exact : "\(size)（\(exact)）")
         default: kind = "特殊文件"
         }
         let modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec))

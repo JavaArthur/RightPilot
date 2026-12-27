@@ -28,7 +28,7 @@ final class AppModel: ObservableObject {
     private var syncTimeout: DispatchWorkItem?
     private var checkingFavorites = false
     var readOnly: Bool { loading || configurationError != nil }
-    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0" }
+    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.1" }
 
     init(configURL: URL) {
         self.configURL = configURL

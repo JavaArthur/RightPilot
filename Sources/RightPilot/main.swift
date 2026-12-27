@@ -229,6 +229,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .copyTo:
                 let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
                 panel.prompt = "复制到这里"; panel.message = "复制 \(request.paths.count) 个项目，同名项会跳过，原件保持不变。"
+                panel.accessoryView = DirectoryPasteView(panel: panel, worker: tasks.worker)
+                panel.isAccessoryViewDisclosed = true
                 NSApp.activate(ignoringOtherApps: true)
                 panel.begin { response in
                     guard response == .OK, let destination = panel.url else { self.tasks.finish(); return }

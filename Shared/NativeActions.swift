@@ -32,3 +32,22 @@ enum NativeActions {
         NSWorkspace.shared.open([request.directory], withApplicationAt: request.application, configuration: options) { _, error in completion(error) }
     }
 }
+
+extension NativeActions {
+    // Read only on demand. Resolve disk availability separately on the worker.
+    static func directoryPath(from board: NSPasteboard) throws -> String {
+        let invalid = PilotError.invalid("请复制一个本机文件夹或完整目录路径。")
+        guard board.pasteboardItems?.count == 1 else { throw invalid }
+        let path: String
+        let text = board.string(forType: .string)?.trimmingCharacters(in: .newlines)
+        if let raw = board.string(forType: .fileURL) ?? text, let url = URL(string: raw), url.isFileURL {
+            guard (url.host ?? "").isEmpty || url.host == "localhost", url.query == nil, url.fragment == nil else { throw invalid }
+            path = url.path
+        } else if let text, board.availableType(from: [.fileURL]) == nil {
+            path = text == "~" || text.hasPrefix("~/") ? (text as NSString).expandingTildeInPath : text
+        } else { throw invalid }
+        guard path.rangeOfCharacter(from: .newlines) == nil else { throw invalid }
+        try Paths.validate(path)
+        return path
+    }
+}

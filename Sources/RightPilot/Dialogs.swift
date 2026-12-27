@@ -4,12 +4,14 @@ struct FormField {
     var label: String
     var value: String
     var multiline = false
+    var acceptsFileNames = false
 }
 
 /// Retained until dismissal; no nested modal run loops. Errors preserve every field.
 final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let panel: EditingPanel
     private let editor = FormFieldEditor(frame: .zero)
+    private let namePasteboard: () -> NSPasteboard
     private var fields: [NSTextField] = []
     private var textViews: [Int: NSTextView] = [:]
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
@@ -22,7 +24,8 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     var suggestion: (() -> String)?
     private let suggestionButton = NSButton(title: "使用建议名称", target: nil, action: nil)
 
-    init(title: String, message: String, fields definitions: [FormField], submit: String = "保存") {
+    init(title: String, message: String, fields definitions: [FormField], submit: String = "保存", namePasteboard: @escaping () -> NSPasteboard = { .general }) {
+        self.namePasteboard = namePasteboard
         panel = EditingPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 260), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
         panel.title = title; panel.isReleasedWhenClosed = false; panel.delegate = self
@@ -36,9 +39,9 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let description = NSTextField(wrappingLabelWithString: message); description.textColor = .secondaryLabelColor; description.font = .systemFont(ofSize: 12); stack.addArrangedSubview(description)
         description.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         description.isSelectable = true
-        description.maximumNumberOfLines = 3
+        description.maximumNumberOfLines = 5
         description.lineBreakMode = .byTruncatingMiddle
-        description.toolTip = message; description.maximumNumberOfLines = 5; description.toolTip = message
+        description.toolTip = message
         for (index, definition) in definitions.enumerated() {
             let label = NSTextField(labelWithString: definition.label); label.font = .systemFont(ofSize: 12, weight: .medium); stack.addArrangedSubview(label)
             let field = NSTextField(string: definition.value); fields.append(field)
@@ -60,6 +63,12 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         suggestionButton.target = self; suggestionButton.action = #selector(useSuggestion); suggestionButton.isHidden = true; stack.addArrangedSubview(suggestionButton)
         let buttons = NSStackView(); buttons.orientation = .horizontal; buttons.spacing = 8
+        if definitions.count == 1, definitions[0].acceptsFileNames {
+            editor.acceptsFileNames = true
+            let paste = NSButton(title: "粘贴名称", target: self, action: #selector(pasteName))
+            paste.toolTip = "粘贴文本或 Finder 中复制的单个项目的名称（⌘V）"
+            buttons.addArrangedSubview(paste)
+        }
         let spacer = NSView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal); buttons.addArrangedSubview(spacer)
         cancelButton.target = self; cancelButton.action = #selector(cancel); cancelButton.keyEquivalent = "\u{1b}"
         submitButton.title = submit; submitButton.target = self; submitButton.action = #selector(save); submitButton.keyEquivalent = "\r"
@@ -77,6 +86,9 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         focusFirstField(selectStem: selectStem)
     }
     func focusFirstField(selectStem: Bool) {
+        // A sheet can receive focus before AppKit has calculated its key loop.
+        // Build it here so Tab works on the first presentation as well.
+        if fields.count > 1 { panel.recalculateKeyViewLoop() }
         editor.editingFilename = selectStem
         if let text = textViews[0] {
             panel.makeFirstResponder(text)
@@ -111,6 +123,14 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         guard !busy else { return }
         errorLabel.stringValue = ""
         suggestionButton.isHidden = true
+    }
+    @objc private func pasteName() {
+        guard !busy, let field = fields.first else { return }
+        if panel.firstResponder !== editor { focusFirstField(selectStem: editor.editingFilename) }
+        guard field.currentEditor() === editor, editor.readSelection(from: namePasteboard()) else {
+            errorLabel.stringValue = "请先复制文本或在 Finder 中复制一个项目。"
+            return
+        }
     }
     @objc private func save() {
         guard !busy else { return }; busy = true; submitButton.isEnabled = false; cancelButton.isEnabled = false

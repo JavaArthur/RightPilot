@@ -131,9 +131,10 @@ public struct CustomTemplate: Codable, Identifiable, Equatable {
     }
 }
 public struct Configuration: Codable, Equatable {
-    public static let currentVersion = 4
+    public static let currentVersion = 5
     public var version = currentVersion
     public var menuOrder = MenuSection.allCases
+    public var pinnedFeatures: [Feature] = [.copyPath]
     public var enabled: Set<Feature> = Set(Feature.allCases)
     public var templates: Set<Template> = Set(Template.allCases)
     public var favorites: [Favorite] = []
@@ -141,7 +142,7 @@ public struct Configuration: Codable, Equatable {
     public var revealCreated = true
     public var customTemplates: [CustomTemplate] = []
     public init() {}
-    private enum CodingKeys: String, CodingKey { case version, menuOrder, enabled, templates, favorites, terminal, revealCreated, customTemplates }
+    private enum CodingKeys: String, CodingKey { case version, menuOrder, pinnedFeatures, enabled, templates, favorites, terminal, revealCreated, customTemplates }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let storedVersion = try c.decode(Int.self, forKey: .version)
@@ -157,6 +158,7 @@ public struct Configuration: Codable, Equatable {
             enabled.formUnion([.fromClipboard, .copyParent, .copyExtension, .markdownLink, .editor, .duplicate, .fileInfo])
             templates.formUnion([.docx, .xlsx, .pptx, .empty, .css, .javascript, .typescript, .swift, .java, .sql])
         } else { menuOrder = try c.decode([MenuSection].self, forKey: .menuOrder) }
+        if storedVersion >= 5 { pinnedFeatures = try c.decode([Feature].self, forKey: .pinnedFeatures) }
         if storedVersion < 3 { enabled.insert(.copyStem) }
         if storedVersion == 1 {
             enabled.formUnion([.visibility, .copyTo, .imageConversion, .checksum])
@@ -176,6 +178,7 @@ public struct Configuration: Codable, Equatable {
     }
     public func validate() throws {
         guard version == Self.currentVersion else { throw PilotError.invalid("配置版本不受支持，原文件已保留。") }
+        guard Set(pinnedFeatures).count == pinnedFeatures.count else { throw PilotError.invalid("右键第一层不能重复固定同一功能。") }
         guard menuOrder.count == MenuSection.allCases.count, Set(menuOrder).count == menuOrder.count else { throw PilotError.invalid("菜单顺序不完整或含重复分组。") }
         guard favorites.count <= 30, Set(favorites.map(\.id)).count == favorites.count else { throw PilotError.invalid("常用目录最多 30 个，且标识不能重复。") }
         guard customTemplates.count <= 30, Set(customTemplates.map(\.id)).count == customTemplates.count else { throw PilotError.invalid("自定义模板最多 30 个，且标识不能重复。") }

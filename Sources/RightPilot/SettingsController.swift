@@ -91,9 +91,21 @@ final class SettingsController {
             c.menuOrder.swapAt(i, i + offset)
         }
     }
+    func togglePin(_ feature: Feature) {
+        model.change { c in
+            if let i = c.pinnedFeatures.firstIndex(of: feature) { c.pinnedFeatures.remove(at: i) }
+            else { c.pinnedFeatures.append(feature) }
+        }
+    }
+    func movePin(_ feature: Feature, by offset: Int) {
+        model.change { c in
+            guard let i = c.pinnedFeatures.firstIndex(of: feature), c.pinnedFeatures.indices.contains(i + offset) else { return }
+            c.pinnedFeatures.swapAt(i, i + offset)
+        }
+    }
     func restoreMenu() {
-        dialogs.confirm("恢复默认菜单？", message: "恢复主菜单顺序、内置操作与文件类型的开关。常用目录、自定义模板、终端和登录启动设置保持不变。", accept: "恢复默认") { yes in
-            if yes { self.model.change { $0.enabled = Set(Feature.allCases); $0.templates = Set(Template.allCases); $0.menuOrder = MenuSection.allCases } }
+        dialogs.confirm("恢复默认菜单？", message: "恢复菜单顺序、内置操作与文件类型的开关，第一层仅固定“复制路径”。常用目录、自定义模板、终端和登录启动设置保持不变。", accept: "恢复默认") { yes in
+            if yes { self.model.change { $0.enabled = Set(Feature.allCases); $0.templates = Set(Template.allCases); $0.menuOrder = MenuSection.allCases; $0.pinnedFeatures = Configuration().pinnedFeatures } }
         }
     }
 }

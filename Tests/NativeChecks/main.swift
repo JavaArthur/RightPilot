@@ -7,7 +7,12 @@ var failed = 0
 func check(_ name: String, _ body: () throws -> Bool) {
     do { if try body() { passed += 1; print("PASS \(name)") } else { failed += 1; print("FAIL \(name)") } } catch { failed += 1; print("FAIL \(name): \(error)") }
 }
-final class Target: NSObject { @objc func run(_ sender: NSMenuItem) {} }
+final class Target: NSObject {
+    var lastTag: Int?
+    @objc func run(_ sender: NSMenuItem) { lastTag = sender.tag }
+}
+// NSMenu.performActionForItem routes through NSApp even with an explicit target.
+NSApplication.shared.setActivationPolicy(.prohibited)
 let target = Target()
 let registry = MenuRequestRegistry()
 let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RightPilot-native-" + UUID().uuidString)
@@ -315,6 +320,28 @@ check("application packages target their parent without offering contents operat
     let entries = MenuPolicy.entries(context: context, configuration: Configuration())
     return context.directory == app.deletingLastPathComponent().path && context.files.isEmpty
         && !entries.flatMap(\.children).contains { $0.action?.action == .hideContents || $0.action?.action == .sha256 }
+}
+check("native Finder root dispatches the pinned item with its original selection") {
+    let file = directory.appendingPathComponent("中文 📝.txt")
+    let ctx = MenuContext(target: directory, selected: [file], background: false) { _ in false }
+    var c = Configuration()
+    c.pinnedFeatures = [.copyPath, .copyName, .newFile]
+    let entries = MenuPolicy.finderEntries(context: ctx, configuration: c)
+    let native = MenuRenderer.make(entries, target: target, selector: #selector(Target.run(_:)), registry: registry)
+    guard native.items.map(\.title) == ["RightPilot", "复制路径", "复制文件名", "新建文件"],
+          native.items[0].image?.isTemplate == false, native.items[0].submenu != nil,
+          native.items[3].submenu != nil, !native.autoenablesItems else { return false }
+    for (index, action) in [(1, Action.copyPath), (2, Action.copyName)] {
+        let item = native.items[index]
+        native.performActionForItem(at: index)
+        guard item.submenu == nil, item.isEnabled, item.image?.isTemplate == true,
+              target.lastTag == item.tag, let request = registry.request(for: item.tag),
+              request.action == action, !request.action.activatesHost, request.paths == [file.path],
+              try ActionRequest.decode(request.url()) == request else { return false }
+        try NativeActions.copy(request.paths, as: action == .copyPath ? .path : .name, to: board)
+        guard board.string(forType: .string) == (action == .copyPath ? file.path : file.lastPathComponent) else { return false }
+    }
+    return true
 }
 check("all context actions survive native menu rendering and URL delivery") {
     var configuration = Configuration.initial(home: directory)

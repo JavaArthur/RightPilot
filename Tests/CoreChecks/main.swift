@@ -159,6 +159,80 @@ func menuActions(_ selection: [URL], background: Bool = false, config: Configura
     return enabledActions(MenuPolicy.entries(context: context, configuration: config, editors: editors))
 }
 let images = ["a.PNG", "b.Jpeg"].map { root.appendingPathComponent($0) }
+check("Finder puts the brand first and moves copy path out exactly once") {
+    for selection in [[], [root], images] {
+        let context = MenuContext(target: root, selected: selection, background: selection.isEmpty, isDirectory: isDir)
+        let menu = MenuPolicy.finderEntries(context: context, configuration: Configuration())
+        guard menu.map(\.title) == ["RightPilot", "复制路径"], menu[0].icon == .brand,
+              menu[1].action?.action == .copyPath, menu[1].action?.paths == context.paths,
+              enabledActions(menu).filter({ $0.action == .copyPath }).count == 1 else { return false }
+    }
+    return true
+}
+check("unpinning everything preserves menu order and an empty pin list through IPC") {
+    var c = Configuration()
+    c.pinnedFeatures = []; c.menuOrder.reverse()
+    let decoded = try PilotIPC.decode(PilotIPC.encode(c))
+    let ctx = MenuContext(target: root, selected: images, background: false, isDirectory: isDir)
+    let menu = MenuPolicy.finderEntries(context: ctx, configuration: decoded)
+    return decoded.pinnedFeatures.isEmpty && menu.count == 1
+        && menu[0].children.map(\.title) == MenuPolicy.entries(context: ctx, configuration: c).map(\.title)
+}
+check("all 20 features can move to Finder without losing or duplicating actions") {
+    var c = Configuration.initial(home: root)
+    c.customTemplates = [CustomTemplate(name: "周报", suffix: "txt", body: "正文")]
+    let ctx = MenuContext(target: root, selected: images, background: false, isDirectory: isDir)
+    let editors = EditorChoice.allCases
+    let baseline = MenuPolicy.entries(context: ctx, configuration: c, editors: editors)
+    for feature in Feature.allCases {
+        c.pinnedFeatures = [feature]
+        let menu = MenuPolicy.finderEntries(context: ctx, configuration: c, editors: editors)
+        guard menu.count > 1, menu.dropFirst().allSatisfy({ $0.enabled && !$0.isSeparator }),
+              enabledActions(menu).count == enabledActions(baseline).count else { return false }
+    }
+    c.pinnedFeatures = Feature.allCases.reversed()
+    let menu = MenuPolicy.finderEntries(context: ctx, configuration: c, editors: editors)
+    let actions = enabledActions(menu)
+    return menu[0].children.count == 1 && menu[0].children.first?.action?.action == .settings
+        && actions.map(\.action.rawValue).sorted() == enabledActions(baseline).map(\.action.rawValue).sorted()
+        && actions.compactMap(\.template) == Template.allCases
+}
+check("pinned order respects scope, disabled switches and original group boundaries") {
+    var c = Configuration()
+    c.pinnedFeatures = [.copyName, .imageConversion, .checksum, .copyPath, .copyStem, .newFolder]
+    c.enabled.remove(.copyPath)
+    let background = MenuContext(target: root, selected: [], background: true, isDirectory: isDir)
+    let first = MenuPolicy.finderEntries(context: background, configuration: c)
+    guard first.dropFirst().compactMap({ $0.action?.action }) == [.copyName, .createFolder], first.count == 3,
+          !enabledActions(first).contains(where: { $0.action == .copyPath }) else { return false }
+    let other = root.appendingPathComponent("sub/image.jpg")
+    let mixed = MenuContext(target: root, selected: [images[0], other], background: false, isDirectory: isDir)
+    let second = MenuPolicy.finderEntries(context: mixed, configuration: c)
+    return second.dropFirst().map(\.title) == ["复制文件名", "图片转换", "复制 SHA-256", "复制文件名（不含扩展名）"]
+        && !enabledActions(second).contains { $0.action == .createFolder }
+}
+check("v4 settings migrate without overwriting user choices and retain a byte-exact backup") {
+    var original = Configuration.initial(home: root)
+    original.enabled.remove(.terminal); original.menuOrder.reverse()
+    var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as! [String: Any]
+    object["version"] = 4; object.removeValue(forKey: "pinnedFeatures")
+    let data = try JSONSerialization.data(withJSONObject: object)
+    let file = root.appendingPathComponent("v4-preferences.json")
+    try data.write(to: file)
+    var c = try ConfigurationStore.read(file, fallback: Configuration())
+    guard c == original, c.pinnedFeatures == [.copyPath], try Data(contentsOf: file) == data else { return false }
+    c.pinnedFeatures = [.newFolder, .copyName, .copyPath]
+    try ConfigurationStore.save(c, to: file)
+    return try ConfigurationStore.read(file, fallback: Configuration()) == c
+        && PilotIPC.decode(PilotIPC.encode(c)) == c && Data(contentsOf: file.appendingPathExtension("v4.backup")) == data
+}
+check("previous snapshots default to copy path and duplicate pins are rejected") {
+    var old = MenuSnapshot(Configuration())
+    old.pinnedFeatures = nil
+    guard try old.configuration().pinnedFeatures == [.copyPath] else { return false }
+    old.pinnedFeatures = [.copyName, .copyName]
+    return rejects { _ = try old.configuration() }
+}
 check("all menu actions, templates and editor choices survive URL dispatch") {
     var c = Configuration.initial(home: root)
     c.customTemplates = [CustomTemplate(name: "示例", suffix: "md", body: "private")]
@@ -321,7 +395,7 @@ check("v3 upgrades without mutating old settings and backs up the original on fi
     let bytes = try JSONSerialization.data(withJSONObject: object, options: .prettyPrinted)
     try bytes.write(to: url)
     var migrated = try ConfigurationStore.read(url, fallback: Configuration())
-    guard migrated.version == 4, migrated.menuOrder == MenuSection.allCases,
+    guard migrated.version == Configuration.currentVersion, migrated.menuOrder == MenuSection.allCases,
           migrated.favorites == original.favorites, migrated.customTemplates == original.customTemplates,
           migrated.terminal == .iterm, !migrated.revealCreated,
           migrated.enabled.isSuperset(of: original.enabled.union([.fromClipboard, .editor, .duplicate])),
@@ -337,7 +411,7 @@ check("v3 upgrades without mutating old settings and backs up the original on fi
     try ConfigurationStore.save(migrated, to: url)
     return try saved == migrated && Data(contentsOf: backup) == bytes
 }
-check("v4 menu order survives save, IPC and rendering while settings stays last") {
+check("menu order survives save, IPC and rendering while settings stays last") {
     var c = Configuration(); c.enabled = [.terminal, .newFolder, .copyPath]
     c.menuOrder.reverse()
     let url = root.appendingPathComponent("order.json")
@@ -352,12 +426,13 @@ check("v4 menu order survives save, IPC and rendering while settings stays last"
         && entries.compactMap { $0.action?.action } == [.terminal, .copyPath, .createFolder, .settings]
         && entries.last?.action?.action == .settings
 }
-check("v4 rejects and preserves malformed configuration fields") {
+check("current configuration rejects and preserves malformed configuration fields") {
     let c = Configuration()
     let url = root.appendingPathComponent("broken-v4.json")
     let order = c.menuOrder.map(\.rawValue)
     var repeated = order; repeated[0] = repeated[1]
     let badFields: [(String, Any?)] = [
+        ("pinnedFeatures", nil), ("pinnedFeatures", ["copyPath", "copyPath"]), ("pinnedFeatures", ["unknown"]),
         ("menuOrder", nil), ("menuOrder", Array(order.dropFirst())), ("menuOrder", repeated),
         ("menuOrder", ["unknown"] + Array(order.dropFirst())), ("customTemplates", nil)
     ]

@@ -104,6 +104,7 @@ public struct MenuSnapshot: Codable {
     public var version = 1
     public var revision: UUID?
     public var menuOrder: [MenuSection]?
+    public var pinnedFeatures: [Feature]?
     public var enabled: Set<Feature>
     public var templates: Set<Template>
     public var favorites: [Favorite]
@@ -111,7 +112,7 @@ public struct MenuSnapshot: Codable {
     public var revealCreated: Bool
     public var customTemplates: [TemplateInfo]
     public init(_ c: Configuration, revision: UUID? = nil) {
-        self.revision = revision; menuOrder = c.menuOrder; enabled = c.enabled; templates = c.templates; favorites = c.favorites
+        self.revision = revision; menuOrder = c.menuOrder; pinnedFeatures = c.pinnedFeatures; enabled = c.enabled; templates = c.templates; favorites = c.favorites
         terminal = c.terminal; revealCreated = c.revealCreated
         customTemplates = c.customTemplates.map { TemplateInfo(id: $0.id, name: $0.name, suffix: $0.suffix, enabled: $0.enabled) }
     }
@@ -119,6 +120,7 @@ public struct MenuSnapshot: Codable {
         guard version == 1 else { throw PilotError.invalid("不支持的菜单快照版本。") }
         var c = Configuration(); c.enabled = enabled; c.templates = templates; c.favorites = favorites
         c.menuOrder = menuOrder ?? MenuSection.allCases
+        if let pinnedFeatures { c.pinnedFeatures = pinnedFeatures }
         c.terminal = terminal; c.revealCreated = revealCreated
         c.customTemplates = customTemplates.map { CustomTemplate(id: $0.id, name: $0.name, suffix: $0.suffix, body: "", enabled: $0.enabled) }
         try c.validate(); return c

@@ -37,9 +37,10 @@ final class RightPilotFinder: FIFinderSync {
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         let controller = FIFinderSyncController.default()
         let context = MenuRenderer.context(target: controller.targetedURL(), selected: controller.selectedItemURLs() ?? [], background: menuKind == .contextualMenuForContainer)
-        let content = MenuRenderer.make(MenuPolicy.entries(context: context, configuration: configuration, editors: editors), target: self, selector: #selector(performAction(_:)), registry: registry)
-        let menu = NSMenu(); let item = NSMenuItem(title: "RightPilot", action: nil, keyEquivalent: ""); item.submenu = content; item.image = PilotArtwork.brand(size: 16); menu.addItem(item)
-        return menu
+        let entries = menuKind == .toolbarItemMenu
+            ? MenuPolicy.entries(context: context, configuration: configuration, editors: editors)
+            : MenuPolicy.finderEntries(context: context, configuration: configuration, editors: editors)
+        return MenuRenderer.make(entries, target: self, selector: #selector(performAction(_:)), registry: registry)
     }
     @objc private func performAction(_ sender: NSMenuItem) {
         guard let request = registry.request(for: sender.tag) else { log.error("Missing menu action tag: \(sender.tag)"); return }

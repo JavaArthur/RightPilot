@@ -122,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.begin { response in
             guard response == .OK, let first = panel.urls.first else { return }
             let context = MenuRenderer.context(target: first, selected: directory ? [] : panel.urls, background: directory)
-            let entries = MenuPolicy.entries(context: context, configuration: self.model.configuration, editors: MenuRenderer.installedEditors)
+            let entries = MenuPolicy.finderEntries(context: context, configuration: self.model.configuration, editors: MenuRenderer.installedEditors)
             let menu = MenuRenderer.make(entries, target: self, selector: #selector(self.menuAction(_:)), registry: self.registry)
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }

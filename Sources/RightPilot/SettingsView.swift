@@ -111,7 +111,7 @@ struct SettingsView: View {
                 }
             }.padding(14).background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
             SettingsGroup("自定义 Finder") {
-                actionRow("右键菜单", detail: "已开启 \(model.configuration.enabled.count) 项功能 · 调整顺序和显示范围", symbol: "cursorarrow.click.2") { state.page = .menu }
+                actionRow("右键菜单", detail: "已开启 \(model.configuration.enabled.count) 项功能 · 设置第一层和菜单顺序", symbol: "cursorarrow.click.2") { state.page = .menu }
                 Divider()
                 actionRow("新建模板", detail: "\(count) 个已选模板 · 管理文档和代码格式", symbol: "doc.badge.plus") { state.page = .templates }
                 Divider()
@@ -132,6 +132,10 @@ struct SettingsView: View {
     private var menu: some View {
         HStack(alignment: .top, spacing: 24) {
             VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 7) {
+                    Image(systemName: "pin.fill").foregroundStyle(Color.accentColor)
+                    Text("点图钉，放到右键第一层").font(.callout.weight(.medium))
+                }
                 featureGroup("新建", features: [.newFile, .newFolder, .fromClipboard])
                 featureGroup("复制", features: [.copyPath, .copyName, .copyStem, .copyExtension, .copyParent, .shellPath, .fileURL, .markdownLink])
                 featureGroup("快捷打开", features: [.terminal, .editor, .favorites])
@@ -139,19 +143,41 @@ struct SettingsView: View {
                 Button("恢复默认菜单…", action: controller.restoreMenu).disabled(model.readOnly)
             }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 12) {
-                Text("菜单预览").font(.headline)
+                Text("Finder 右键预览").font(.headline)
                 Picker("场景", selection: $state.preview) { ForEach(["文件", "文件夹", "图片", "空白处"], id: \.self) { Text($0) } }.labelsHidden().pickerStyle(.segmented).accessibilityLabel("菜单预览场景")
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack { Image(nsImage: PilotArtwork.brand(size: 16)); Text("RightPilot").fontWeight(.medium); Spacer() }.padding(10)
-                    Divider()
                     ForEach(Array(previewEntries.enumerated()), id: \.offset) { _, entry in MenuPreviewRow(entry: entry) }
                 }.padding(4).background(Color(nsColor: .controlBackgroundColor)).cornerRadius(9).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)))
-                Text("展开分组查看子项。仅显示适用于当前选择的操作和已安装的编辑器。").font(.caption).foregroundStyle(.secondary)
+                Text("RightPilot 在本组最上方。整组位置由 Finder 决定，预览会随选择变化。").font(.caption).foregroundStyle(.secondary)
                 Divider().padding(.vertical, 6)
-                Text("主菜单顺序").font(.headline)
-                Text("顺序对所有场景生效，已关闭的操作会自动跳过。").font(.caption).foregroundStyle(.secondary)
+                Text("第一层顺序").font(.headline)
+                pinnedOrder
+                Divider().padding(.vertical, 6)
+                Text("子菜单顺序").font(.headline)
+                Text("固定到第一层的操作不再重复显示。取消固定后回到原位。").font(.caption).foregroundStyle(.secondary)
                 menuOrder
             }.frame(width: 260)
+        }
+    }
+    @ViewBuilder private var pinnedOrder: some View {
+        let order = model.configuration.pinnedFeatures
+        if order.isEmpty {
+            Text("尚未固定操作。点左侧图钉即可添加。").font(.caption).foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(order, id: \.self) { feature in
+                    HStack(spacing: 6) {
+                        Text(feature.title + (model.configuration.enabled.contains(feature) ? "" : "（已关闭）"))
+                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 2)
+                        iconButton("上移第一层的\(feature.title)", symbol: "chevron.up") { controller.movePin(feature, by: -1) }
+                            .disabled(feature == order.first)
+                        iconButton("下移第一层的\(feature.title)", symbol: "chevron.down") { controller.movePin(feature, by: 1) }
+                            .disabled(feature == order.last)
+                        iconButton("取消固定\(feature.title)", symbol: "pin.slash") { controller.togglePin(feature) }
+                    }
+                }
+            }.disabled(model.readOnly)
         }
     }
     private var menuOrder: some View {
@@ -173,7 +199,7 @@ struct SettingsView: View {
         let root = URL(fileURLWithPath: "/RightPilot 示例", isDirectory: true)
         let selected: [URL] = state.preview == "空白处" ? [] : [state.preview == "文件夹" ? root.appendingPathComponent("项目", isDirectory: true) : root.appendingPathComponent(state.preview == "图片" ? "照片.png" : "说明.md")]
         let context = MenuContext(target: root, selected: selected, background: state.preview == "空白处") { $0 == root || $0.lastPathComponent == "项目" }
-        return MenuPolicy.entries(context: context, configuration: model.configuration, editors: MenuRenderer.installedEditors)
+        return MenuPolicy.finderEntries(context: context, configuration: model.configuration, editors: MenuRenderer.installedEditors)
     }
     private var templates: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -303,7 +329,7 @@ struct SettingsView: View {
         }
     }
     private var searchResults: some View {
-        let items: [(String, SettingsPage)] = SettingsPage.allCases.map { ($0.rawValue, $0) } + Feature.allCases.map { ($0.title, .menu) } + Template.allCases.map { ($0.title + ($0.suffix.isEmpty ? "" : " ." + $0.suffix), .templates) } + model.configuration.customTemplates.map { ($0.name + " ." + $0.suffix, .templates) } + [("主菜单顺序", .menu), ("图片合并 PDF · HEIC · 缩略图", .menu), ("剪贴板文本或图片存为文件", .menu), ("登录启动", .general), ("默认终端", .general), ("配置恢复", .general), ("同步状态", .overview)]
+        let items: [(String, SettingsPage)] = SettingsPage.allCases.map { ($0.rawValue, $0) } + Feature.allCases.map { ($0.title, .menu) } + Template.allCases.map { ($0.title + ($0.suffix.isEmpty ? "" : " ." + $0.suffix), .templates) } + model.configuration.customTemplates.map { ($0.name + " ." + $0.suffix, .templates) } + [("右键第一层 · 固定操作 · 图钉", .menu), ("主菜单顺序 · 子菜单顺序", .menu), ("图片合并 PDF · HEIC · 缩略图", .menu), ("剪贴板文本或图片存为文件", .menu), ("登录启动", .general), ("默认终端", .general), ("配置恢复", .general), ("同步状态", .overview)]
         let matches = items.filter { $0.0.localizedCaseInsensitiveContains(state.search) }
         return VStack(alignment: .leading, spacing: 12) {
             if matches.isEmpty { Text("没有匹配的设置，试试“模板”“终端”或“复制”。").foregroundStyle(.secondary) }
@@ -314,7 +340,27 @@ struct SettingsView: View {
         }
     }
     private func featureGroup(_ title: String, features: [Feature]) -> some View {
-        SettingsGroup(title) { ForEach(features, id: \.self) { feature in Toggle(feature.title, isOn: Binding(get: { model.configuration.enabled.contains(feature) }, set: { yes in model.change { if yes { $0.enabled.insert(feature) } else { $0.enabled.remove(feature) } } })).font(.callout) } }.disabled(model.readOnly)
+        SettingsGroup(title) {
+            ForEach(features, id: \.self) { feature in
+                let enabled = model.configuration.enabled.contains(feature)
+                let pinned = model.configuration.pinnedFeatures.contains(feature)
+                let hint = pinned ? "取消固定，放回 RightPilot" : (enabled ? "固定到右键第一层" : "请先开启此功能")
+                HStack(spacing: 6) {
+                    Toggle(feature.title, isOn: Binding(get: { model.configuration.enabled.contains(feature) }, set: { yes in
+                        model.change { if yes { $0.enabled.insert(feature) } else { $0.enabled.remove(feature) } }
+                    })).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 2)
+                    Button { controller.togglePin(feature) } label: {
+                        Image(systemName: pinned ? "pin.fill" : "pin")
+                            .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
+                            .frame(width: 26, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(!enabled && !pinned)
+                    .help(hint).accessibilityLabel("\(feature.title)，\(hint)")
+                    .accessibilityAddTraits(pinned ? .isSelected : [])
+                }
+            }
+        }.disabled(model.readOnly)
     }
     private func statusRow(_ title: String, value: String, good: Bool) -> some View {
         HStack { Text(title); Spacer(); Image(systemName: good ? "checkmark.circle.fill" : "clock").foregroundStyle(good ? Color.green : Color.orange); Text(value).foregroundStyle(.secondary).font(.callout) }

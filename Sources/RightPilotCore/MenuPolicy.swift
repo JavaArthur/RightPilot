@@ -28,9 +28,10 @@ public struct MenuContext {
     }
 }
 public enum MenuIcon: String, CaseIterable {
-    case clipboard, editor, info, document, folder, path, terminal, favorite, addFavorite, settings, shell, link, name, hide, show, copyTo, image, checksum, tools
+    case brand, clipboard, editor, info, document, folder, path, terminal, favorite, addFavorite, settings, shell, link, name, hide, show, copyTo, image, checksum, tools
     public var symbol: String {
         switch self {
+        case .brand: return "computermouse.fill"
         case .clipboard: return "doc.on.clipboard.fill"
         case .editor: return "square.and.pencil"
         case .info: return "info.circle"
@@ -47,10 +48,47 @@ public struct MenuEntry {
     public var children: [MenuEntry]
     public var enabled: Bool
     public var icon: MenuIcon
+    var feature: Feature?
     public var isSeparator: Bool { title.isEmpty && action == nil && children.isEmpty }
-    public init(_ title: String, action: ActionRequest? = nil, children: [MenuEntry] = [], enabled: Bool = true, icon: MenuIcon = .document) { self.title = title; self.action = action; self.children = children; self.enabled = enabled; self.icon = icon }
+    public init(_ title: String, action: ActionRequest? = nil, children: [MenuEntry] = [], enabled: Bool = true, icon: MenuIcon = .document, feature: Feature? = nil) {
+        self.title = title; self.action = action; self.children = children
+        self.enabled = enabled; self.icon = icon; self.feature = feature
+    }
 }
 public enum MenuPolicy {
+    /// Finder controls the position of the entire extension block. Keep our
+    /// entry first and move chosen features out of their original groups.
+    public static func finderEntries(context: MenuContext, configuration c: Configuration, editors: [EditorChoice] = []) -> [MenuEntry] {
+        let content = entries(context: context, configuration: c, editors: editors)
+        let pinned = Set(c.pinnedFeatures)
+        var shortcuts: [Feature: [MenuEntry]] = [:]
+        func remaining(_ entry: MenuEntry) -> MenuEntry? {
+            guard entry.enabled else { return entry }
+            if let feature = entry.feature {
+                guard pinned.contains(feature) else { return entry }
+                shortcuts[feature, default: []].append(entry)
+                return nil
+            }
+            // Wrapper groups such as “更多复制” contain independent features.
+            guard !entry.children.isEmpty else { return entry }
+            var group = entry
+            group.children = entry.children.compactMap(remaining)
+            return group.children.isEmpty ? nil : group
+        }
+        var nested = content.compactMap(remaining)
+        if nested.first?.isSeparator == true { nested.removeFirst() }
+        var result = [MenuEntry("RightPilot", children: nested, icon: .brand)]
+        for feature in c.pinnedFeatures {
+            guard let items = shortcuts[feature] else { continue }
+            if feature == .visibility {
+                result.append(MenuEntry(feature.title, children: items, icon: .hide))
+            } else {
+                result += items
+            }
+        }
+        return result
+    }
+
     public static func entries(context: MenuContext, configuration c: Configuration, editors: [EditorChoice] = []) -> [MenuEntry] {
         var groups = [MenuSection: MenuEntry]()
         let directory = context.directory.map { [$0] } ?? []
@@ -63,19 +101,19 @@ public enum MenuPolicy {
         let onlyFiles = !context.background && paths.count == context.files.count
         if c.enabled.contains(.newFile) {
             let children = templates(in: directory, configuration: c)
-            if !children.isEmpty { groups[.newFile] = MenuEntry("新建文件", children: children, enabled: !directory.isEmpty) }
+            if !children.isEmpty { groups[.newFile] = MenuEntry("新建文件", children: children, enabled: !directory.isEmpty, feature: .newFile) }
         }
         if c.enabled.contains(.newFolder) {
-            groups[.newFolder] = MenuEntry("新建文件夹…", action: ActionRequest(action: .createFolder, paths: directory), enabled: !directory.isEmpty, icon: .folder)
+            groups[.newFolder] = MenuEntry("新建文件夹…", action: ActionRequest(action: .createFolder, paths: directory), enabled: !directory.isEmpty, icon: .folder, feature: .newFolder)
         }
         if c.enabled.contains(.fromClipboard) {
             groups[.clipboard] = MenuEntry("剪贴板存为文件", children: [
                 MenuEntry("文本存为 TXT…", action: ActionRequest(action: .pasteText, paths: directory)),
                 MenuEntry("图片存为 PNG…", action: ActionRequest(action: .pasteImage, paths: directory), icon: .image)
-            ], enabled: !directory.isEmpty, icon: .clipboard)
+            ], enabled: !directory.isEmpty, icon: .clipboard, feature: .fromClipboard)
         }
         if c.enabled.contains(.copyPath) {
-            groups[.copyPath] = MenuEntry("复制路径", action: ActionRequest(action: .copyPath, paths: paths), enabled: validSelection, icon: .path)
+            groups[.copyPath] = MenuEntry("复制路径", action: ActionRequest(action: .copyPath, paths: paths), enabled: validSelection, icon: .path, feature: .copyPath)
         }
         let formats: [(Feature, Action, MenuIcon)] = [
             (.copyName, .copyName, .name), (.copyStem, .copyStem, .name), (.copyExtension, .copyExtension, .name),
@@ -86,50 +124,50 @@ public enum MenuPolicy {
         for (feature, action, icon) in formats where c.enabled.contains(feature) {
             if feature == .copyExtension && (!onlyFiles || paths.contains(where: { ($0 as NSString).pathExtension.isEmpty })) { continue }
             if feature == .copyStem && context.files.isEmpty { continue }
-            copies.append(MenuEntry(feature.title, action: ActionRequest(action: action, paths: paths), enabled: validSelection, icon: icon))
+            copies.append(MenuEntry(feature.title, action: ActionRequest(action: action, paths: paths), enabled: validSelection, icon: icon, feature: feature))
         }
         if !copies.isEmpty { groups[.moreCopies] = MenuEntry("更多复制", children: copies, enabled: validSelection, icon: .copyTo) }
         if c.enabled.contains(.terminal) {
-            groups[.terminal] = MenuEntry("在 \(c.terminal.title) 打开", action: ActionRequest(action: .terminal, paths: directory), enabled: !directory.isEmpty, icon: .terminal)
+            groups[.terminal] = MenuEntry("在 \(c.terminal.title) 打开", action: ActionRequest(action: .terminal, paths: directory), enabled: !directory.isEmpty, icon: .terminal, feature: .terminal)
         }
         if c.enabled.contains(.editor) {
             let children = editors.filter { $0 != .textEdit || onlyFiles }.map {
                 MenuEntry($0.title, action: ActionRequest(action: .editor, paths: paths, editor: $0), icon: .editor)
             }
-            if !children.isEmpty { groups[.editor] = MenuEntry("用编辑器打开", children: children, enabled: validSelection, icon: .editor) }
+            if !children.isEmpty { groups[.editor] = MenuEntry("用编辑器打开", children: children, enabled: validSelection, icon: .editor, feature: .editor) }
         }
         if c.enabled.contains(.favorites) {
             var children = c.favorites.map { MenuEntry($0.name, action: ActionRequest(action: .favorite, favoriteID: $0.id), icon: .favorite) }
             children.append(MenuEntry("将此目录加入常用…", action: ActionRequest(action: .addFavorite, paths: directory), enabled: !directory.isEmpty, icon: .addFavorite))
-            groups[.favorites] = MenuEntry("常用目录", children: children, icon: .favorite)
+            groups[.favorites] = MenuEntry("常用目录", children: children, icon: .favorite, feature: .favorites)
         }
         var tools: [MenuEntry] = []
         if !context.background {
             if c.enabled.contains(.copyTo) {
-                tools.append(MenuEntry("复制到目录…", action: ActionRequest(action: .copyTo, paths: paths), enabled: validSelection, icon: .copyTo))
+                tools.append(MenuEntry("复制到目录…", action: ActionRequest(action: .copyTo, paths: paths), enabled: validSelection, icon: .copyTo, feature: .copyTo))
                 if c.enabled.contains(.favorites), !c.favorites.isEmpty {
                     let destinations = c.favorites.map { MenuEntry($0.name + "…", action: ActionRequest(action: .copyFavorite, paths: paths, favoriteID: $0.id), icon: .favorite) }
-                    tools.append(MenuEntry("复制到常用目录", children: destinations, enabled: validSelection, icon: .favorite))
+                    tools.append(MenuEntry("复制到常用目录", children: destinations, enabled: validSelection, icon: .favorite, feature: .copyTo))
                 }
             }
             if c.enabled.contains(.duplicate) {
-                tools.append(MenuEntry("在原处创建副本…", action: ActionRequest(action: .duplicate, paths: paths), enabled: validSelection, icon: .copyTo))
+                tools.append(MenuEntry("在原处创建副本…", action: ActionRequest(action: .duplicate, paths: paths), enabled: validSelection, icon: .copyTo, feature: .duplicate))
             }
             if c.enabled.contains(.fileInfo) {
-                tools.append(MenuEntry("查看文件信息", action: ActionRequest(action: .fileInfo, paths: paths), enabled: validSelection, icon: .info))
+                tools.append(MenuEntry("查看文件信息", action: ActionRequest(action: .fileInfo, paths: paths), enabled: validSelection, icon: .info, feature: .fileInfo))
             }
             if c.enabled.contains(.checksum), onlyFiles {
-                tools.append(MenuEntry("复制 SHA-256", action: ActionRequest(action: .sha256, paths: paths), enabled: validSelection, icon: .checksum))
+                tools.append(MenuEntry("复制 SHA-256", action: ActionRequest(action: .sha256, paths: paths), enabled: validSelection, icon: .checksum, feature: .checksum))
             }
         }
         if c.enabled.contains(.visibility) {
             if !context.background {
-                tools.append(MenuEntry("隐藏所选项目…", action: ActionRequest(action: .hideItems, paths: paths), enabled: validSelection, icon: .hide))
-                tools.append(MenuEntry("取消隐藏所选项目…", action: ActionRequest(action: .showItems, paths: paths), enabled: validSelection, icon: .show))
+                tools.append(MenuEntry("隐藏所选项目…", action: ActionRequest(action: .hideItems, paths: paths), enabled: validSelection, icon: .hide, feature: .visibility))
+                tools.append(MenuEntry("取消隐藏所选项目…", action: ActionRequest(action: .showItems, paths: paths), enabled: validSelection, icon: .show, feature: .visibility))
             }
             if context.background || (paths.count == 1 && paths.first == context.directory) {
-                tools.append(MenuEntry("隐藏当前目录中的项目…", action: ActionRequest(action: .hideContents, paths: directory), enabled: !directory.isEmpty, icon: .hide))
-                tools.append(MenuEntry("取消隐藏当前目录中的项目…", action: ActionRequest(action: .showContents, paths: directory), enabled: !directory.isEmpty, icon: .show))
+                tools.append(MenuEntry("隐藏当前目录中的项目…", action: ActionRequest(action: .hideContents, paths: directory), enabled: !directory.isEmpty, icon: .hide, feature: .visibility))
+                tools.append(MenuEntry("取消隐藏当前目录中的项目…", action: ActionRequest(action: .showContents, paths: directory), enabled: !directory.isEmpty, icon: .show, feature: .visibility))
             }
         }
         if !tools.isEmpty { groups[.tools] = MenuEntry("文件操作", children: tools, icon: .tools) }
@@ -141,7 +179,7 @@ public enum MenuPolicy {
                 (paths.count > 1 ? "合并为一个 PDF…" : "另存为 PDF…", .imagesPDF)
             ]
             let children = formats.map { MenuEntry($0.0, action: ActionRequest(action: $0.1, paths: paths), icon: .image) }
-            groups[.images] = MenuEntry("图片转换", children: children, enabled: validSelection, icon: .image)
+            groups[.images] = MenuEntry("图片转换", children: children, enabled: validSelection, icon: .image, feature: .imageConversion)
         }
         var entries = c.menuOrder.compactMap { groups[$0] }
         if !withinLimit { entries.insert(MenuEntry("一次最多选择 100 项，请分批操作", enabled: false, icon: .info), at: 0) }

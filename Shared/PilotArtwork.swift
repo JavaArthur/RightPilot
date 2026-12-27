@@ -46,6 +46,7 @@ enum PilotArtwork {
     }()
 
     static func menu(_ icon: MenuIcon) -> NSImage {
+        if icon == .brand { return brand(size: 16) }
         if let cached = menus[icon] { return cached }
         let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
         let image = NSImage(systemSymbolName: icon.symbol, accessibilityDescription: nil)?

@@ -11,25 +11,27 @@ if [[ -e "$DEST" ]]; then
 fi
 mkdir -p "$(dirname "$DEST")"
 STAGE=$(mktemp -d "$(dirname "$DEST")/.RightPilot-update.XXXXXX")
-BACKUP="$STAGE/Previous.app"
+# A hidden .app can still register with Launch Services and appear as another
+# installed copy of RightPilot. Keep the rollback bundle outside app discovery.
+BACKUP="$STAGE/Previous.app.backup"
 REPLACED=0
 STOPPED=0
 rollback() {
     local result=$?
     if [[ "$result" != 0 && "$REPLACED" == 1 ]]; then
-        if [[ -e "$DEST" ]]; then mv "$DEST" "$STAGE/Failed.app"; fi
+        if [[ -e "$DEST" ]]; then mv "$DEST" "$STAGE/Failed.app.backup"; fi
         if [[ -e "$BACKUP" ]]; then
             mv "$BACKUP" "$DEST"
             /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" || true
             pluginkit -a "$DEST/Contents/PlugIns/RightPilotFinder.appex" || true
             pluginkit -e use -i cn.aichanning.RightPilot.Finder || true
-            open "$DEST" || true
+            open -g "$DEST" || true
         fi
         printf 'Installation failed; previous app restored. Evidence: %s\n' "$STAGE" >&2
     elif [[ "$result" != 0 ]]; then
         if [[ "$STOPPED" == 1 && -d "$DEST" ]]; then
             pluginkit -e use -i cn.aichanning.RightPilot.Finder || true
-            open "$DEST" || true
+            open -g "$DEST" || true
         fi
         printf 'Installation stopped before replacement. Staging: %s\n' "$STAGE" >&2
     fi
@@ -37,7 +39,10 @@ rollback() {
 }
 trap rollback EXIT
 ditto "$SOURCE" "$STAGE/RightPilot.app"
-codesign --verify --deep --strict "$STAGE/RightPilot.app"
+# ditto preserves dates from the source. Refresh only these two bundle roots
+# before Launch Services registers the new copy at the old path.
+touch "$STAGE/RightPilot.app/Contents/PlugIns/RightPilotFinder.appex" "$STAGE/RightPilot.app"
+codesign --verify --all-architectures --deep --strict "$STAGE/RightPilot.app"
 if [[ -e "$DEST" ]]; then
     # Respect the app's pending-save and active-task termination checks.
     xcrun swift - "$DEST" <<'SWIFT'

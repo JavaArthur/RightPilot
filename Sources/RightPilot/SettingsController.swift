@@ -5,6 +5,19 @@ import UniformTypeIdentifiers
 enum SettingsPage: String, CaseIterable, Identifiable {
     case overview = "概览", menu = "右键菜单", templates = "新建模板", favorites = "常用目录", general = "通用设置"
     var id: String { rawValue }
+    static func matches(_ input: String, customTemplates: [CustomTemplate]) -> [(String, SettingsPage)] {
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return [] }
+        var items = allCases.map { ($0.rawValue, $0) }
+        items += Feature.allCases.map { ($0.title, .menu) }
+        items += Template.allCases.map { ($0.title + ($0.suffix.isEmpty ? "" : " ." + $0.suffix), .templates) }
+        items += customTemplates.map { ($0.name + " ." + $0.suffix, .templates) }
+        items += [("右键第一层 · 固定操作 · 图钉", .menu), ("主菜单顺序 · 子菜单顺序", .menu),
+                  ("图片合并 PDF · HEIC · 缩略图", .menu), ("剪贴板文本或图片存为文件", .menu),
+                  ("登录启动", .general), ("默认终端", .general), ("配置恢复", .general),
+                  ("同步状态", .overview), ("关于 RightPilot · 版本 · 显示当前应用", .general)]
+        return items.filter { $0.0.localizedCaseInsensitiveContains(query) }
+    }
     var shortcut: KeyEquivalent {
         switch self { case .overview: return "1"; case .menu: return "2"; case .templates: return "3"; case .favorites: return "4"; case .general: return "5" }
     }

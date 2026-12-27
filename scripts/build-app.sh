@@ -32,13 +32,23 @@ else
 fi
 cp Resources/App-Info.plist "$APP/Contents/Info.plist"
 cp Resources/Extension-Info.plist "$EXT/Contents/Info.plist"
-cp Resources/AppIcon.png "$APP/Contents/Resources/AppIcon.png"
-cp Resources/AppIcon.png "$EXT/Contents/Resources/AppIcon.png"
+cp Resources/AppIcon.png Resources/AppIconSmall.png "$APP/Contents/Resources/"
 mkdir -p .build/tools
-xcrun swiftc -swift-version 5 Sources/RightPilotCore/*.swift Shared/PilotArtwork.swift scripts/make-icon.swift -o .build/tools/make-icon
+xcrun swiftc -swift-version 5 -parse-as-library scripts/make-icon.swift -o .build/tools/make-icon
 .build/tools/make-icon "$APP/Contents/Resources"
+cp "$APP/Contents/Resources/"AppIcon{.png,Small.png,.icns} "$EXT/Contents/Resources/"
+for bundle in "$APP" "$EXT"; do
+    icon=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$bundle/Contents/Info.plist")
+    test "$icon" = AppIcon.icns && test -s "$bundle/Contents/Resources/$icon" || {
+        printf 'Invalid icon mapping for %s\n' "$bundle" >&2
+        exit 1
+    }
+done
 IDENTITY="${SIGNING_IDENTITY:--}"
 codesign --force --sign "$IDENTITY" --entitlements Resources/Extension.entitlements "$EXT"
 codesign --force --sign "$IDENTITY" "$APP"
-codesign --verify --deep --strict "$APP"
+# Replacing nested files in an incremental build leaves the bundle dates
+# untouched. Icon Services can then reuse the previous artwork after an upgrade.
+touch "$EXT" "$APP"
+codesign --verify --all-architectures --deep --strict "$APP"
 printf '%s\n' "$APP"

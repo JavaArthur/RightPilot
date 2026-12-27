@@ -11,6 +11,7 @@ struct SettingsView: View {
     let chooseDirectory: () -> Void
     let chooseFiles: () -> Void
     let showTasks: () -> Void
+    @FocusState private var searchFocused: Bool
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 188)
@@ -49,9 +50,17 @@ struct SettingsView: View {
                 }
             }.padding(.top, 19)
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Button { searchFocused = true } label: {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).keyboardShortcut("f", modifiers: .command)
+                    .help("搜索设置（⌘F）").accessibilityLabel("聚焦搜索设置")
                 TextField("搜索设置", text: $state.search).textFieldStyle(.plain).accessibilityLabel("搜索设置")
-                    .onExitCommand { state.search = "" }
+                    .focused($searchFocused)
+                    .onSubmit { if let first = matches.first { openSearchResult(first.1) } }
+                    .onExitCommand { state.search = ""; searchFocused = false }
+                if state.search.isEmpty && !searchFocused {
+                    Text("⌘F").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
                 if !state.search.isEmpty { Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("清除搜索") }
             }.padding(8).background(Color(nsColor: .textBackgroundColor).opacity(0.7)).cornerRadius(7)
             VStack(spacing: 4) {
@@ -323,18 +332,37 @@ struct SettingsView: View {
                 HStack { VStack(alignment: .leading, spacing: 4) { Text("恢复默认菜单"); Text("保留常用目录、自定义模板及通用设置。").font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("恢复…", action: controller.restoreMenu).disabled(model.readOnly) }
             }
             SettingsGroup("关于 RightPilot") {
-                HStack(spacing: 12) { Image(nsImage: PilotArtwork.brand(size: 40)); VStack(alignment: .leading, spacing: 4) { Text("RightPilot \(model.version)").fontWeight(.semibold); Text("原生 Finder 工具 · macOS 13 及以上").foregroundStyle(.secondary) } }
+                HStack(spacing: 12) {
+                    Image(nsImage: PilotArtwork.brand(size: 48)).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.versionLabel).fontWeight(.semibold).textSelection(.enabled)
+                        Text(Bundle.main.bundlePath).lineLimit(1).truncationMode(.middle)
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            .help(Bundle.main.bundlePath)
+                    }
+                    Spacer()
+                    Button("显示当前应用") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }.help("在 Finder 中定位正在运行的 RightPilot")
+                }
                 Text("新建文件不覆盖原件；隐藏仅修改标记；图片转换保留原图。所有处理均在本机完成。").font(.callout).foregroundStyle(.secondary)
             }
         }
     }
+    private func openSearchResult(_ page: SettingsPage) {
+        searchFocused = false
+        state.page = page
+        state.search = ""
+    }
+    private var matches: [(String, SettingsPage)] {
+        SettingsPage.matches(state.search, customTemplates: model.configuration.customTemplates)
+    }
     private var searchResults: some View {
-        let items: [(String, SettingsPage)] = SettingsPage.allCases.map { ($0.rawValue, $0) } + Feature.allCases.map { ($0.title, .menu) } + Template.allCases.map { ($0.title + ($0.suffix.isEmpty ? "" : " ." + $0.suffix), .templates) } + model.configuration.customTemplates.map { ($0.name + " ." + $0.suffix, .templates) } + [("右键第一层 · 固定操作 · 图钉", .menu), ("主菜单顺序 · 子菜单顺序", .menu), ("图片合并 PDF · HEIC · 缩略图", .menu), ("剪贴板文本或图片存为文件", .menu), ("登录启动", .general), ("默认终端", .general), ("配置恢复", .general), ("同步状态", .overview)]
-        let matches = items.filter { $0.0.localizedCaseInsensitiveContains(state.search) }
+        let results = matches
         return VStack(alignment: .leading, spacing: 12) {
-            if matches.isEmpty { Text("没有匹配的设置，试试“模板”“终端”或“复制”。").foregroundStyle(.secondary) }
-            ForEach(Array(matches.enumerated()), id: \.offset) { _, item in
-                Button { state.page = item.1; state.search = "" } label: { HStack { Image(systemName: item.1.symbol); Text(item.0); Spacer(); Text(item.1.rawValue).foregroundStyle(.secondary); Image(systemName: "chevron.right") }.padding(12) }.buttonStyle(.plain)
+            if results.isEmpty { Text("没有匹配的设置，试试“模板”“终端”或“复制”。").foregroundStyle(.secondary) }
+            ForEach(Array(results.enumerated()), id: \.offset) { _, item in
+                Button { openSearchResult(item.1) } label: { HStack { Image(systemName: item.1.symbol); Text(item.0); Spacer(); Text(item.1.rawValue).foregroundStyle(.secondary); Image(systemName: "chevron.right") }.padding(12) }.buttonStyle(.plain)
                 Divider()
             }
         }

@@ -28,7 +28,11 @@ final class AppModel: ObservableObject {
     private var syncTimeout: DispatchWorkItem?
     private var checkingFavorites = false
     var readOnly: Bool { loading || configurationError != nil }
-    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.0" }
+    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.1" }
+    var versionLabel: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        return "RightPilot " + version + (build.map { " (\($0))" } ?? "")
+    }
 
     init(configURL: URL) {
         self.configURL = configURL

@@ -1,12 +1,13 @@
 import AppKit
 
-// The folded pointer artwork is shared by the host and Finder extension.
+// The pointer and menu artwork is shared by the host and Finder extension.
 enum PilotArtwork {
     private static var brands: [CGFloat: NSImage] = [:]
     private static var menus: [MenuIcon: NSImage] = [:]
     static func brand(size: CGFloat, sourceURL: URL? = nil) -> NSImage {
         if sourceURL == nil, let cached = brands[size] { return cached }
-        let url = sourceURL ?? Bundle.main.url(forResource: "AppIcon", withExtension: "png")
+        let small = size <= 32 ? Bundle.main.url(forResource: "AppIconSmall", withExtension: "png") : nil
+        let url = sourceURL ?? small ?? Bundle.main.url(forResource: "AppIcon", withExtension: "png")
         let source = url.flatMap { NSImage(contentsOf: $0) }
             ?? NSImage(systemSymbolName: "computermouse.fill", accessibilityDescription: "RightPilot")!
         let image = NSImage(size: NSSize(width: size, height: size))
@@ -18,26 +19,26 @@ enum PilotArtwork {
         if sourceURL == nil, brands.count < 8 { brands[size] = image }
         return image
     }
-    // Keep the pointer and the click mark distinct at menu-bar scale.
+    // The same silhouette as AppIconSmall, optically aligned for the menu bar.
     static let statusIcon: NSImage = {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.set()
             let pointer = NSBezierPath()
-            pointer.move(to: NSPoint(x: 1.5, y: 10))
-            pointer.line(to: NSPoint(x: 16.5, y: 16.5))
-            pointer.line(to: NSPoint(x: 10, y: 1.5))
-            pointer.line(to: NSPoint(x: 8, y: 8))
+            pointer.move(to: NSPoint(x: 1.8, y: 16))
+            for point in [NSPoint(x: 3, y: 4), NSPoint(x: 6, y: 7),
+                          NSPoint(x: 9.4, y: 1.5), NSPoint(x: 12, y: 3.2),
+                          NSPoint(x: 8.6, y: 8.5), NSPoint(x: 12.3, y: 9)] {
+                pointer.line(to: point)
+            }
             pointer.close()
             pointer.lineJoinStyle = .round
-            pointer.lineWidth = 1.1
+            pointer.lineWidth = 0.9
             pointer.fill()
             pointer.stroke()
-            let click = NSBezierPath()
-            click.move(to: NSPoint(x: 2, y: 2))
-            click.line(to: NSPoint(x: 5, y: 5))
-            click.lineWidth = 2.2
-            click.lineCapStyle = .round
-            click.stroke()
+            for rect in [NSRect(x: 8.5, y: 14.5, width: 8.5, height: 2),
+                         NSRect(x: 12, y: 11, width: 5, height: 2)] {
+                NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1).fill()
+            }
             return true
         }
         image.isTemplate = true

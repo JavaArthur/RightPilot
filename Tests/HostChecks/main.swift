@@ -145,6 +145,16 @@ check("report copying uses the selected result and clears feedback when switchin
     coordinator.copyReport()
     return coordinator.reportCopyMessage?.contains("失败") == true
 }
+check("settings search finds app version and running location") {
+    ["版本", " 显示当前应用 ", "rightpilot"].allSatisfy { SettingsPage.matches($0, customTemplates: []).first?.1 == .general }
+}
+check("settings search handles empty text, custom suffixes and pin controls") {
+    let templates = [CustomTemplate(name: "示例", suffix: "report", body: "private body")]
+    return SettingsPage.matches("  ", customTemplates: templates).isEmpty
+        && SettingsPage.matches("private body", customTemplates: templates).isEmpty
+        && SettingsPage.matches(".REPORT", customTemplates: templates).first?.1 == .templates
+        && SettingsPage.matches("图钉", customTemplates: templates).first?.1 == .menu
+}
 try FileManager.default.removeItem(at: root)
 print("Host checks: \(passed) passed, \(failed) failed (no Finder UI assertions)")
 exit(failed == 0 ? 0 : 1)

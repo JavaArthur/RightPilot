@@ -74,7 +74,10 @@ check("status item and Finder toolbar have a drawable template image") {
     let image = PilotArtwork.statusIcon
     guard image.isTemplate, let data = image.tiffRepresentation,
           let bitmap = NSBitmapImageRep(data: data) else { return false }
-    return bitmap.colorAt(x: bitmap.pixelsWide * 2 / 3, y: bitmap.pixelsHigh / 3)?.alphaComponent ?? 0 > 0
+    func ink(_ x: Int, _ y: Int) -> Bool {
+        (bitmap.colorAt(x: x * bitmap.pixelsWide / 18, y: y * bitmap.pixelsHigh / 18)?.alphaComponent ?? 0) > 0.5
+    }
+    return ink(4, 7) && ink(14, 2) && ink(14, 6) && !ink(14, 13)
 }
 check("selected brand asset decodes with alpha and renders compact size") {
     let source = URL(fileURLWithPath: "Resources/AppIcon.png")
@@ -82,6 +85,17 @@ check("selected brand asset decodes with alpha and renders compact size") {
     return bitmap.hasAlpha && bitmap.pixelsWide >= 1024 && bitmap.pixelsWide == bitmap.pixelsHigh
         && PilotArtwork.brand(size: 128, sourceURL: source).tiffRepresentation != nil
         && PilotArtwork.brand(size: 16, sourceURL: source).size.width == 16
+}
+check("compact artwork and app icon metadata are present for both bundles") {
+    let root = URL(fileURLWithPath: "Resources")
+    guard let small = NSBitmapImageRep(data: try Data(contentsOf: root.appendingPathComponent("AppIconSmall.png"))),
+          small.hasAlpha, small.pixelsWide == 256, small.pixelsHigh == 256 else { return false }
+    for name in ["App-Info.plist", "Extension-Info.plist"] {
+        let data = try Data(contentsOf: root.appendingPathComponent(name))
+        let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        guard plist?["CFBundleIconFile"] as? String == "AppIcon.icns" else { return false }
+    }
+    return true
 }
 check("RTF template decodes as rich text") { (try? NSAttributedString(data: Template.rtf.contents, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)) != nil }
 let png = directory.appendingPathComponent("transparent.png")

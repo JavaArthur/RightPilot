@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         installApplicationMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = PilotArtwork.statusIcon
+        statusItem.button?.toolTip = model.versionLabel
+        statusItem.button?.setAccessibilityLabel("RightPilot 菜单")
         let menu = NSMenu(); menu.delegate = self; statusItem.menu = menu
         dialogs.owner = { [weak self] in self?.settingsWindow?.isVisible == true ? self?.settingsWindow : nil }
         tasks.handler = { [weak self] in self?.perform($0) }
@@ -60,14 +62,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func menuWillOpen(_ menu: NSMenu) {
         menu.removeAllItems()
-        let status = NSMenuItem(title: tasks.busy ? "正在处理 · \(tasks.queued) 项排队" : "RightPilot", action: nil, keyEquivalent: ""); status.isEnabled = false; menu.addItem(status)
+        let status = NSMenuItem(title: model.versionLabel, action: nil, keyEquivalent: "")
+        status.image = PilotArtwork.brand(size: 18)
+        status.isEnabled = false
+        menu.addItem(status)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "RightPilot 设置…", action: #selector(showSettings), keyEquivalent: ",").target = self
-        menu.addItem(withTitle: "选择目录进行操作…", action: #selector(chooseDirectory), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "选择文件进行操作…", action: #selector(chooseFiles), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "任务与结果…", action: #selector(showTasks), keyEquivalent: "").target = self
+        func add(_ title: String, _ action: Selector, _ icon: String, key: String = "") {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+            item.target = self
+        }
+        add("RightPilot 设置…", #selector(showSettings), "gearshape", key: ",")
+        add("自定义右键菜单…", #selector(customizeMenu), "pin")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "退出 RightPilot", action: #selector(quit), keyEquivalent: "q").target = self
+        add("选择目录进行操作…", #selector(chooseDirectory), "folder")
+        add("选择文件进行操作…", #selector(chooseFiles), "doc")
+        let queue = tasks.queued > 0 ? " · \(tasks.queued) 项排队" : ""
+        let progress = tasks.current == nil ? "" : " · \(tasks.completed)/\(tasks.total)"
+        add("任务与结果\(progress)\(queue)…", #selector(showTasks), "checklist")
+        menu.addItem(.separator())
+        add("退出 RightPilot", #selector(quit), "power", key: "q")
+    }
+    @objc func customizeMenu() {
+        state.search = ""
+        state.page = .menu
+        showSettings()
     }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -26,14 +26,16 @@ struct TasksView: View {
                     Picker("已完成任务", selection: $tasks.selectedReport) {
                         ForEach(tasks.history) { report in Text(report.title + " · " + report.started.formatted(date: .omitted, time: .standard)).tag(Optional(report.id)) }
                     }.labelsHidden().accessibilityLabel("已完成任务")
-                    Spacer(); Button("复制报告", action: tasks.copyReport)
+                    Spacer()
+                    if let message = tasks.reportCopyMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
+                    Button("复制报告", action: tasks.copyReport)
                 }.padding(.horizontal, 22).padding(.vertical, 14)
                 if let report = tasks.displayedReport {
                     HStack {
                         Image(systemName: report.cancelled ? "stop.circle" : (report.failed > 0 ? "exclamationmark.circle" : "checkmark.circle.fill")).foregroundStyle(report.failed > 0 ? Color.orange : (report.cancelled ? Color.secondary : Color.green))
                         Text(report.summary).fontWeight(.medium)
                         Spacer()
-                        if report.clipboardCopied { Text("已复制到剪贴板").font(.caption).foregroundStyle(.secondary) }
+                        if report.clipboardCopied { Text("哈希已自动复制").font(.caption).foregroundStyle(.secondary) }
                     }.padding(.horizontal, 22).padding(.bottom, 10)
                     if let note = report.note { Text(note).foregroundStyle(.orange).padding(.horizontal, 22) }
                     ScrollView {

@@ -147,5 +147,54 @@ put("粘贴 📝.txt\n")
 fromFinder.focusFirstField(selectStem: true)
 pasteButton.performClick(nil)
 check("paste button replaces the selected stem exactly once", finderEditor.string == "粘贴 📝.txt")
+let fileKey = event(fromFinder.panel, "v", 9, .command)
+fromFinder.focusFirstField(selectStem: true)
+let oldName = finderEditor.string
+put("第一行\r\n第二行")
+check("Command-V rejects multiple lines without flattening or replacing the filename",
+      fromFinder.panel.performKeyEquivalent(with: fileKey) && finderEditor.string == oldName)
+pasteButton.performClick(nil)
+check("paste button also rejects multiple lines", finderEditor.string == oldName)
+put("中文.v2.TXT\n")
+check("Command-V reads a complete filename using the same pasteboard as the button",
+      fromFinder.panel.performKeyEquivalent(with: fileKey) && finderEditor.string == "中文.v2.TXT")
+var finishSave: ((Result<Void, Error>) -> Void)?
+var submittedNames: [String] = []
+fromFinder.onSubmit = { values, done in submittedNames.append(values[0]); finishSave = done }
+fromFinder.suggestion = { "中文.v2 2.TXT" }
+fromFinder.panel.submitButton?.performClick(nil)
+let nameSuggestion = descendants(fromFinder.panel.contentView!).compactMap { $0 as? NSButton }.first { $0.title == "使用建议名称" }!
+put("不应写入")
+pasteButton.performClick(nil)
+fromFinder.panel.submitButton?.performClick(nil)
+check("pending save locks the filename and buttons and submits only once",
+      !finderEditor.isEditable && !pasteButton.isEnabled && fromFinder.panel.cancelButton?.isEnabled == false &&
+      submittedNames == ["中文.v2.TXT"] && finderEditor.string == submittedNames.first)
+finishSave?(.failure(NSError(domain: "test", code: 2)))
+check("a failed save restores editing and exposes the suggested name",
+      finderEditor.isEditable && pasteButton.isEnabled && !nameSuggestion.isHidden && finderEditor.string == "中文.v2.TXT")
+board.clearContents()
+pasteButton.performClick(nil)
+check("invalid paste dismisses a stale collision suggestion", nameSuggestion.isHidden && finderEditor.string == "中文.v2.TXT")
+fromFinder.focusFirstField(selectStem: true)
+board.clearContents()
+precondition(board.writeObjects([copied as NSURL]))
+check("Command-V accepts a Finder file after retry and preserves one suffix",
+      fromFinder.panel.performKeyEquivalent(with: fileKey) && finderEditor.string == "中文 📝.txt")
+fromFinder.panel.submitButton?.performClick(nil)
+finishSave?(.success(()))
+check("retry submits the corrected filename", submittedNames == ["中文.v2.TXT", "中文 📝.txt"])
+let pending = FormPanel(title: "模板", message: "保存", fields: [
+    FormField(label: "名称", value: "示例"), FormField(label: "扩展名", value: "md"), FormField(label: "正文", value: "保存前", multiline: true)
+])
+pending.focusFirstField(selectStem: false)
+let pendingBody = descendants(pending.panel.contentView!).compactMap { $0 as? TemplateBodyView }.first!
+pending.onSubmit = { _, done in finishSave = done }
+pending.panel.makeFirstResponder(pendingBody)
+pending.panel.submitButton?.performClick(nil)
+check("template body is locked while writing settings", !pendingBody.isEditable)
+finishSave?(.failure(NSError(domain: "test", code: 3)))
+check("template body can be corrected after failure", pendingBody.isEditable && pendingBody.string == "保存前")
+pending.panel.cancelButton?.performClick(nil)
 board.releaseGlobally()
 print("Editing checks: \(passed) passed, 0 failed (AppKit in-process, private pasteboard)")

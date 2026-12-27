@@ -8,10 +8,10 @@ struct FormField {
 }
 
 /// Retained until dismissal; no nested modal run loops. Errors preserve every field.
-final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
+final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewDelegate {
     let panel: EditingPanel
     private let editor = FormFieldEditor(frame: .zero)
-    private let namePasteboard: () -> NSPasteboard
+    private weak var pasteButton: NSButton?
     private var fields: [NSTextField] = []
     private var textViews: [Int: NSTextView] = [:]
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
@@ -25,7 +25,7 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private let suggestionButton = NSButton(title: "使用建议名称", target: nil, action: nil)
 
     init(title: String, message: String, fields definitions: [FormField], submit: String = "保存", namePasteboard: @escaping () -> NSPasteboard = { .general }) {
-        self.namePasteboard = namePasteboard
+        editor.namePasteboard = namePasteboard
         panel = EditingPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 260), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
         panel.title = title; panel.isReleasedWhenClosed = false; panel.delegate = self
@@ -67,7 +67,7 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             if definition.multiline {
                 let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
                 let text = TemplateBodyView(frame: NSRect(x: 0, y: 0, width: 480, height: 180)); text.string = definition.value
-                text.isRichText = false; configureEditor(text)
+                text.isRichText = false; text.delegate = self; configureEditor(text)
                 text.font = .monospacedSystemFont(ofSize: 12, weight: .regular); text.textContainerInset = NSSize(width: 8, height: 8)
                 text.autoresizingMask = [.width]; text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true
                 text.setAccessibilityLabel(definition.label); textViews[index] = text; scroll.documentView = text
@@ -98,6 +98,7 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             paste.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
             paste.imagePosition = .imageLeading
             paste.toolTip = "粘贴文本或 Finder 中复制的单个项目的名称（⌘V）"
+            pasteButton = paste
             buttons.addArrangedSubview(paste)
         }
         let spacer = NSView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal); buttons.addArrangedSubview(spacer)
@@ -169,7 +170,9 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             configureEditor(text)
         }
     }
-    func controlTextDidChange(_ notification: Notification) {
+    func controlTextDidChange(_ notification: Notification) { clearFeedback() }
+    func textDidChange(_ notification: Notification) { clearFeedback() }
+    private func clearFeedback() {
         guard !busy else { return }
         errorLabel.stringValue = ""
         suggestionButton.isHidden = true
@@ -177,18 +180,29 @@ final class FormPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     @objc private func pasteName() {
         guard !busy, let field = fields.first else { return }
         if panel.firstResponder !== editor { focusFirstField(selectStem: editor.editingFilename) }
-        guard field.currentEditor() === editor, editor.readSelection(from: namePasteboard()) else {
-            errorLabel.stringValue = "请先复制文本或在 Finder 中复制一个项目。"
-            return
+        guard field.currentEditor() === editor else { return }
+        editor.paste(nil)
+    }
+    private func setSaving(_ saving: Bool) {
+        busy = saving
+        for field in fields {
+            field.isEditable = !saving
+            field.currentEditor()?.isEditable = !saving
         }
+        for text in textViews.values { text.isEditable = !saving }
+        pasteButton?.isEnabled = !saving
+        submitButton.isEnabled = !saving
+        cancelButton.isEnabled = !saving
     }
     @objc private func save() {
-        guard !busy else { return }; busy = true; submitButton.isEnabled = false; cancelButton.isEnabled = false
-        errorLabel.stringValue = "正在保存…"
+        guard !busy, !completed else { return }
         let values = fields.enumerated().map { textViews[$0.offset]?.string ?? $0.element.stringValue }
+        setSaving(true)
+        suggestionButton.isHidden = true
+        errorLabel.stringValue = "正在保存…"
         onSubmit?(values) { [weak self] result in
             guard let self else { return }
-            self.busy = false; self.submitButton.isEnabled = true; self.cancelButton.isEnabled = true
+            self.setSaving(false)
             switch result {
             case .success: self.dismiss()
             case .failure(let error):

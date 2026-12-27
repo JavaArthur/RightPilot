@@ -3,12 +3,16 @@ import AppKit
 final class FormFieldEditor: NSTextView {
     var editingFilename = false
     var acceptsFileNames = false
+    var namePasteboard: () -> NSPasteboard = { .general }
     var onPasteError: ((String) -> Void)?
 
     override func paste(_ sender: Any?) {
         guard acceptsFileNames else { super.paste(sender); return }
-        if !readSelection(from: .general) {
-            onPasteError?("请先复制文本或在 Finder 中复制一个项目。")
+        guard isEditable else { return }
+        let board = namePasteboard()
+        guard board.pasteboardItems?.count == 1, readSelection(from: board) else {
+            onPasteError?("请先复制单行名称或在 Finder 中复制一个项目。")
+            return
         }
     }
 
@@ -30,7 +34,8 @@ final class FormFieldEditor: NSTextView {
         } else {
             return super.readSelection(from: board, type: type)
         }
-        guard !value.isEmpty else { return false }
+        // A single-line NSTextField silently flattens pasted line breaks into spaces.
+        guard !value.isEmpty, !acceptsFileNames || value.rangeOfCharacter(from: .newlines) == nil else { return false }
         var range = selectedRange()
         let name = string as NSString
         // Only replace the unselected suffix when pasting a complete filename

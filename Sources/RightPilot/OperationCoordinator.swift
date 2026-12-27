@@ -12,7 +12,10 @@ final class OperationCoordinator: ObservableObject {
     @Published private(set) var currentName = ""
     @Published private(set) var fraction: Double?
     @Published private(set) var stopping = false
-    @Published var selectedReport: UUID?
+    @Published private(set) var reportCopyMessage: String?
+    @Published var selectedReport: UUID? {
+        didSet { if oldValue != selectedReport { reportCopyMessage = nil } }
+    }
     let worker = DispatchQueue(label: "cn.aichanning.RightPilot.operations", qos: .userInitiated)
     var handler: ((ActionRequest) -> Void)?
     var showError: ((Error) -> Void)?
@@ -110,6 +113,6 @@ final class OperationCoordinator: ObservableObject {
     }
     func copyReport() {
         guard let report = displayedReport else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(report.text, forType: .string)
+        reportCopyMessage = writeClipboard(report.text) ? "报告已复制" : "复制失败，请重试"
     }
 }

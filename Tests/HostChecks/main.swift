@@ -127,6 +127,24 @@ check("hash completion does not replace a subsequent user copy") {
     coordinator.enqueue(ActionRequest(action: .settings))
     return wait { !coordinator.busy } && coordinator.history.first?.note != nil && writes == 0
 }
+check("report copying uses the selected result and clears feedback when switching reports") {
+    let coordinator = OperationCoordinator()
+    var text = ""
+    coordinator.writeClipboard = { text = $0; return true }
+    coordinator.ready = true
+    coordinator.handler = { _ in coordinator.run(title: "任务", paths: ["/test"]) { path, _, _ in
+        ItemResult(source: path, status: .succeeded)
+    } }
+    for _ in 0..<2 { coordinator.enqueue(ActionRequest(action: .settings)) }
+    guard wait({ coordinator.history.count == 2 }) else { return false }
+    coordinator.copyReport()
+    guard coordinator.reportCopyMessage == "报告已复制", text == coordinator.history[0].text else { return false }
+    coordinator.selectedReport = coordinator.history[1].id
+    guard coordinator.reportCopyMessage == nil else { return false }
+    coordinator.writeClipboard = { _ in false }
+    coordinator.copyReport()
+    return coordinator.reportCopyMessage?.contains("失败") == true
+}
 try FileManager.default.removeItem(at: root)
 print("Host checks: \(passed) passed, \(failed) failed (no Finder UI assertions)")
 exit(failed == 0 ? 0 : 1)

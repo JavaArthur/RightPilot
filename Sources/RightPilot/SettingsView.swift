@@ -51,6 +51,7 @@ struct SettingsView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("搜索设置", text: $state.search).textFieldStyle(.plain).accessibilityLabel("搜索设置")
+                    .onExitCommand { state.search = "" }
                 if !state.search.isEmpty { Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("清除搜索") }
             }.padding(8).background(Color(nsColor: .textBackgroundColor).opacity(0.7)).cornerRadius(7)
             VStack(spacing: 4) {
@@ -223,6 +224,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 TextField("搜索名称或路径", text: $state.favoriteSearch).textFieldStyle(.roundedBorder).frame(maxWidth: 300)
+                    .onExitCommand { state.favoriteSearch = "" }
                 Spacer(); Text("\(model.configuration.favorites.count) / 30").font(.caption).foregroundStyle(.secondary)
                 Button { model.chooseFavorite() } label: { Label("添加目录", systemImage: "plus") }.disabled(model.readOnly || model.configuration.favorites.count >= 30)
             }
@@ -239,9 +241,10 @@ struct SettingsView: View {
                     }
                 }.background(Color(nsColor: .controlBackgroundColor)).cornerRadius(10)
             }
-            Text("拖动目录行调整顺序，也可使用上下移动按钮。移除仅删除菜单入口。").font(.caption).foregroundStyle(.secondary)
+            Text(state.favoriteSearch.isEmpty ? "拖动目录行调整顺序，也可使用上下移动按钮。移除仅删除菜单入口。" : "清除搜索后可调整常用目录顺序。").font(.caption).foregroundStyle(.secondary)
         }
     }
+    private var canReorderFavorites: Bool { !model.readOnly && state.favoriteSearch.isEmpty }
     private func favoriteRow(_ favorite: Favorite) -> some View {
         let index = model.configuration.favorites.firstIndex(where: { $0.id == favorite.id }) ?? 0
         return HStack(spacing: 12) {
@@ -258,12 +261,12 @@ struct SettingsView: View {
                 Button("重新选择路径…") { model.chooseFavorite(replacing: favorite.id) }
                 Divider(); Button("移出常用目录") { model.removeFavorite(favorite) }
             } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize().disabled(model.readOnly).accessibilityLabel("管理 \(favorite.name)")
-            iconButton("上移 \(favorite.name)", symbol: "chevron.up") { model.moveFavorite(favorite.id, by: -1) }.disabled(model.readOnly || index == 0)
-            iconButton("下移 \(favorite.name)", symbol: "chevron.down") { model.moveFavorite(favorite.id, by: 1) }.disabled(model.readOnly || index == model.configuration.favorites.count - 1)
+            iconButton("上移 \(favorite.name)", symbol: "chevron.up") { model.moveFavorite(favorite.id, by: -1) }.disabled(!canReorderFavorites || index == 0)
+            iconButton("下移 \(favorite.name)", symbol: "chevron.down") { model.moveFavorite(favorite.id, by: 1) }.disabled(!canReorderFavorites || index == model.configuration.favorites.count - 1)
         }.padding(14)
-        .onDrag { NSItemProvider(object: (model.readOnly ? "" : favorite.id.uuidString) as NSString) }
+        .onDrag { NSItemProvider(object: (canReorderFavorites ? favorite.id.uuidString : "") as NSString) }
         .onDrop(of: [UTType.text], isTargeted: nil) { providers in
-            guard !model.readOnly, let item = providers.first else { return false }
+            guard canReorderFavorites, let item = providers.first else { return false }
             _ = item.loadObject(ofClass: NSString.self) { value, _ in
                 guard let text = value as? String, let id = UUID(uuidString: text) else { return }
                 DispatchQueue.main.async { model.dropFavorite(id, before: favorite.id) }
@@ -300,7 +303,7 @@ struct SettingsView: View {
         }
     }
     private var searchResults: some View {
-        let items: [(String, SettingsPage)] = SettingsPage.allCases.map { ($0.rawValue, $0) } + Feature.allCases.map { ($0.title, .menu) } + Template.allCases.map { ($0.title + ($0.suffix.isEmpty ? "" : " ." + $0.suffix), .templates) } + model.configuration.customTemplates.map { ($0.name, .templates) } + [("主菜单顺序", .menu), ("图片合并 PDF · HEIC · 缩略图", .menu), ("剪贴板文本或图片存为文件", .menu), ("登录启动", .general), ("默认终端", .general), ("配置恢复", .general), ("同步状态", .overview)]
+        let items: [(String, SettingsPage)] = SettingsPage.allCases.map { ($0.rawValue, $0) } + Feature.allCases.map { ($0.title, .menu) } + Template.allCases.map { ($0.title + ($0.suffix.isEmpty ? "" : " ." + $0.suffix), .templates) } + model.configuration.customTemplates.map { ($0.name + " ." + $0.suffix, .templates) } + [("主菜单顺序", .menu), ("图片合并 PDF · HEIC · 缩略图", .menu), ("剪贴板文本或图片存为文件", .menu), ("登录启动", .general), ("默认终端", .general), ("配置恢复", .general), ("同步状态", .overview)]
         let matches = items.filter { $0.0.localizedCaseInsensitiveContains(state.search) }
         return VStack(alignment: .leading, spacing: 12) {
             if matches.isEmpty { Text("没有匹配的设置，试试“模板”“终端”或“复制”。").foregroundStyle(.secondary) }
